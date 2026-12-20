@@ -1,0 +1,52 @@
+# FM Wavetable Studio (by Soundkiller)
+
+A VST3 instrument for building FM wavetables and dropping them straight into Serum 2.
+It's a modern rebuild of Jesse Hufstetler's **Serum FM Wavetable Studio**
+(Glow Shrimp Software, 2015–2018, https://glowshrimpsoftware.com/sfmwts.html). The table engine
+reproduces the original's output **sample for sample**. `tests/` checks this against data
+rendered by the original C# code.
+
+## What it does
+- **Oscillator stack:** each oscillator phase-modulates the one below it (FM → NEXT OSC), and
+  each can also be heard (OUTPUT). Both amounts morph from Start (frame 1) to End (frame 256)
+  along one of 10 curves.
+- **36 waveshapes × level 1 / /10 / /100 / /1k / /10k**, harmonic ×1–256, invert, mute.
+- **Play it while you build it:** a polyphonic preview synth (MIDI from your DAW, or the on-screen
+  keys). It's band-limited per note, so high notes don't alias. Use POSITION, ADSR, glide, mono
+  and voices to audition the table.
+- **DRAG TO SERUM:** drag the tile onto a Serum 2 oscillator. The WAV is 32-bit float with 2048-sample
+  frames and Xfer's `clm` marker, so Serum loads it with no import settings. Click the tile instead
+  to save the WAV and show it in Explorer/Finder.
+- **Preview modulation:** a second envelope (ENV 2), an LFO (6 shapes, tempo sync, retrigger) and the
+  mod wheel (CC1 or the on-screen wheel), plus velocity. Drag a source chip onto WT POS, LEVEL, PITCH or
+  LFO RATE (or onto the wave display) like in Serum. Drag the coloured ring to set the depth; right-click
+  a knob to change or remove a routing.
+- 2D / 3D wave display: drag on it or on the frame bar to scan. A white dot shows where playing notes are.
+- Undo/redo, randomize, and recipes saved as `.xml` in the **original app's format** (old recipes
+  from `~/Serum Wavetable Recipes` open here, and new ones open in the old app).
+- Files go to `Documents/Soundkiller/FM Wavetable Studio/{Wavetables,Recipes}`.
+
+## Fixes over the original
+- A frame where every OUTPUT is at 0 used to produce NaN (a corrupt table). It's now silence.
+- Preview playback is band-limited. The exported table is unchanged.
+
+## Build (Mac)
+Double-click `build_mac.command`. It generates `build-xcode/FMWavetableStudio.xcodeproj`, builds the VST3,
+the standalone app and the tests, installs the VST3 to `~/Library/Audio/Plug-Ins/VST3`, and commits to the
+local git repo. Everything it prints also goes to `build-log.txt`. It uses PARTIKL's JUCE copy if found,
+otherwise it downloads JUCE 8.0.15. To work in Xcode, open `build-xcode/FMWavetableStudio.xcodeproj` and
+build the `FMWavetableStudio_VST3` scheme.
+
+## Build (Windows)
+1. Install Visual Studio 2022 (Desktop C++) and CMake.
+2. In this folder, run:
+   ```
+   cmake -B build
+   cmake --build build --config Release --target FMWavetableStudio_VST3
+   ```
+   JUCE 8.0.15 downloads automatically. To use a local copy, put it in `./JUCE`.
+3. Copy `build/FMWavetableStudio_artefacts/Release/VST3/FM Wavetable Studio.vst3` to
+   `C:\Program Files\Common Files\VST3`, or configure with `-DFMWS_COPY_AFTER_BUILD=ON` from an admin shell.
+
+Run the tests with `cmake --build build --config Release --target FMWSTests`, then run `FMWSTests.exe`.
+Pushing to GitHub builds the Windows and macOS VST3 + standalone through `.github/workflows/build.yml`.

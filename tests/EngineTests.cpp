@@ -1,0 +1,178 @@
+// Engine tests: run FMWSTests; exit code 0 = all pass.
+#include <juce_core/juce_core.h>
+#include <array>
+#include <cstdio>
+#include <cstring>
+#include "dsp/FmEngine.h"
+#include "dsp/WavetableBank.h"
+#include "RecipeModel.h"
+#include "WavExport.h"
+#include "dsp/WavetableSynth.h"
+#include "golden.inc"
+
+using namespace fmws;
+static int failures = 0;
+#define CHECK(cond, ...) do { if (! (cond)) { ++failures; std::printf ("FAIL %s:%d  ", __FILE__, __LINE__); std::printf (__VA_ARGS__); std::printf ("\n"); } } while (0)
+
+static Osc fromRow (const int* t)
+{
+    Osc o; o.setLegacyWaveshape (t[0]); o.harmonic = (uint8_t) t[1];
+    o.fmStart = (uint8_t) t[2]; o.fmEnd = (uint8_t) t[3]; o.fmCurve = (uint8_t) t[4];
+    o.outStart = (uint8_t) t[5]; o.outEnd = (uint8_t) t[6]; o.outCurve = (uint8_t) t[7]; o.phaseInvert = t[8] != 0;
+    return o;
+}
+
+int main()
+{
+    std::vector<float> table ((size_t) kNumFrames * kFrameSize);
+
+    // 1. matches the original C# generator
+    double worst = 0;
+    for (auto& g : kGolden)
+    {
+        Recipe r; for (auto& o : g.oscs) r.push_back (fromRow (o.t));
+        renderTable (r, table.data());
+        for (size_t i = 0; i < g.at.size(); ++i)
+        {
+            const float mine = table[(size_t) g.at[i][0] * kFrameSize + (size_t) g.at[i][1]];
+            worst = std::max (worst, (double) std::abs (mine - g.v[i]));
+        }
+    }
+    CHECK (worst < 1.0e-4, "golden mismatch vs original app: %g", worst);
+    std::printf ("golden: worst diff vs original app = %g\n", worst);
+
+    // 2. no NaN when all output feeds are zero (the original produced NaN here)
+    {
+        Osc o; o.outStart = o.outEnd = 0;
+        renderTable ({ o }, table.data());
+        bool finite = true; for (auto v : table) finite &= std::isfinite (v);
+        CHECK (finite, "zero-output recipe produced NaN/inf");
+    }
+
+    // 3. every shape/power combination is finite and within [-1, 1]
+    for (int s = 0; s < kNumShapes; ++s)
+        for (int p = 0; p < kNumPowers; ++p)
+            for (int n = 0; n < kFrameSize; ++n)
+            {
+                const double v = oscValue (s, p, n * kTwoPi / kFrameSize, false);
+                if (! std::isfinite (v) || std::abs (v) > 1.0 + 1e-9) { CHECK (false, "shape %d power %d out of range at %d: %g", s, p, n, v); break; }
+            }
+
+    // 4. /10 powers really are /10 steps
+    CHECK (std::abs (oscValue (0, 1, kPi / 2, false) - 0.1) < 1e-12, "/10 power wrong");
+    CHECK (std::abs (oscValue (0, 4, kPi / 2, false) - 0.0001) < 1e-12, "/10k power wrong");
+
+    // 5. band-limited bank: level 0 reconstructs a saw (minus DC), high levels hold no high harmonics
+    {
+        Osc o; o.shape = 3; o.outStart = o.outEnd = 255;
+        WavetableBank bank; bank.raw.resize (table.size());
+        renderTable ({ o }, bank.raw.data());
+        CHECK (bank.build ([] { return false; }), "bank build aborted");
+        double err = 0, mean = 0;
+        for (int i = 0; i < kFrameSize; ++i) mean += bank.raw[(size_t) i];
+        mean /= kFrameSize;
+        const float* l0 = bank.level (0, 0);
+        for (int i = 5; i < kFrameSize - 5; ++i) err = std::max (err, std::abs (l0[i] - (bank.raw[(size_t) i] - mean)));
+        CHECK (err < 0.05, "level 0 differs from raw saw away from the edge: %g", err); // Gibbs near the jump only
+        const float* l10 = bank.level (10, 0); // 1 harmonic -> a sine
+        double se = 0, pk = 0;
+        for (int i = 0; i < kFrameSize; ++i) pk = std::max (pk, (double) std::abs (l10[i]));
+        for (int i = 0; i < kFrameSize; ++i) se = std::max (se, std::abs (l10[i] - pk * std::sin (i * kTwoPi / kFrameSize)));
+        CHECK (se < 1e-3, "top mip level is not a pure sine: %g", se);
+        CHECK (l0[kFrameSize] == l0[0], "guard sample missing");
+    }
+
+    // 6. Serum WAV: header, clm chunk, 256 x 2048 float frames, normalized
+    {
+        Osc o; o.outStart = o.outEnd = 100; o.power = 2;
+        renderTable ({ o }, table.data());
+        auto mb = makeSerumWav (table.data(), kNumFrames, ExportOptions());
+        auto* d = static_cast<const char*> (mb.getData());
+        CHECK (std::memcmp (d, "RIFF", 4) == 0 && std::memcmp (d + 8, "WAVE", 4) == 0, "not a RIFF/WAVE");
+        const std::string head (d, 120), text = "<!>2048 01000000 wavetable (www.xferrecords.com)";
+        CHECK (head.compare (36, 4, "clm ") == 0 && head.compare (44, text.size(), text) == 0 && (unsigned char) d[40] == text.size(), "clm chunk missing/misplaced");
+        const size_t expect = 12 + 24 + 8 + 48 + 12 + 8 + (size_t) kNumFrames * kFrameSize * 4;
+        CHECK (mb.getSize() == expect, "size %d expected %d", (int) mb.getSize(), (int) expect);
+        const float* samples = reinterpret_cast<const float*> (d + (mb.getSize() - (size_t) kNumFrames * kFrameSize * 4));
+        float pk = 0; for (int i = 0; i < kNumFrames * kFrameSize; ++i) pk = std::max (pk, std::abs (samples[i]));
+        CHECK (std::abs (pk - 1.0f) < 1e-6, "not normalized: %g", pk);
+    }
+
+    // 7. legacy XML round trip (old app's format)
+    {
+        Recipe r; for (auto& o : kGolden[0].oscs) r.push_back (fromRow (o.t));
+        r[1].mute = true;
+        auto xml = recipeToLegacyXml (r, "Test");
+        Recipe back; juce::String name;
+        auto reparsed = juce::XmlDocument::parse (xml->toString());
+        CHECK (reparsed && legacyXmlToRecipe (*reparsed, back, name), "xml parse failed");
+        CHECK (name == "Test" && back.size() == r.size(), "xml name/size");
+        for (size_t i = 0; i < r.size() && i < back.size(); ++i)
+            CHECK (back[i].legacyWaveshape() == r[i].legacyWaveshape() && back[i].fmEnd == r[i].fmEnd
+                   && back[i].outCurve == r[i].outCurve && back[i].mute == r[i].mute, "osc %d differs", (int) i);
+        // file written by the original app (True/False capitalised, no Name)
+        const char* old = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><WavetableRecipe><Osc><Waveshape>175</Waveshape>"
+                          "<Harmonic>2</Harmonic><StartingFeedNext>10</StartingFeedNext><EndingFeedNext>200</EndingFeedNext>"
+                          "<FeedNextMorphShape>3</FeedNextMorphShape><StartingFeedOut>128</StartingFeedOut><EndingFeedOut>128</EndingFeedOut>"
+                          "<FeedOutMorphShape>0</FeedOutMorphShape><EqualFeedNext>False</EqualFeedNext><EqualFeedOut>True</EqualFeedOut>"
+                          "<PhaseInvert>True</PhaseInvert></Osc></WavetableRecipe>";
+        auto ox = juce::XmlDocument::parse (old);
+        CHECK (ox && legacyXmlToRecipe (*ox, back, name) && back.size() == 1 && back[0].shape == 35 && back[0].power == 0
+               && back[0].harmonic == 2 && back[0].fmEnd == 200 && ! back[0].linkFm && back[0].phaseInvert, "old-format file not read");
+    }
+
+    // 8. abort works
+    {
+        Recipe r (8); for (auto& o : r) { o.outStart = o.outEnd = 100; o.fmStart = 50; }
+        int calls = 0;
+        CHECK (! renderTable (r, table.data(), [&] { return ++calls > 3; }), "render did not abort");
+    }
+
+    // 9. preview synth: finite, sane level, and a high note stays band-limited (no energy above Nyquist folds back)
+    {
+        Osc o; o.shape = 2; o.outStart = o.outEnd = 255; // square: worst case for aliasing
+        WavetableBank bank; bank.raw.resize (table.size());
+        renderTable ({ o }, bank.raw.data()); bank.build ([] { return false; });
+        WavetableSynth syn; syn.prepare (48000); syn.setBank (&bank);
+        SynthParams sp; sp.gain = 1.0f; syn.setParams (sp);
+        juce::AudioBuffer<float> buf (2, 48000); buf.clear();
+        syn.noteOn (96, 1.0f); // C7 ~2093 Hz
+        syn.render (buf, 0, 48000);
+        float pk = 0; bool fin = true;
+        for (int i = 0; i < 48000; ++i) { fin &= std::isfinite (buf.getSample (0, i)); pk = std::max (pk, std::abs (buf.getSample (0, i))); }
+        CHECK (fin && pk > 0.3f && pk < 2.0f, "synth output bad: finite=%d peak=%g", (int) fin, pk);
+        // DFT probe at an alias frequency of the 13th harmonic (13*2093 = 27209 -> folds to 20791 Hz)
+        auto mag = [&] (double hz) { double re = 0, im = 0; for (int i = 4800; i < 48000; ++i) { const double ph = kTwoPi * hz * i / 48000.0; re += buf.getSample (0, i) * std::cos (ph); im += buf.getSample (0, i) * std::sin (ph); } return std::sqrt (re * re + im * im) / 43200.0; };
+        const double fund = mag (juce::MidiMessage::getMidiNoteInHertz (96)), alias = mag (48000.0 - 13 * juce::MidiMessage::getMidiNoteInHertz (96));
+        CHECK (alias < fund * 0.003, "aliasing: fundamental %g alias %g", fund, alias);
+        std::printf ("synth: C7 square fundamental %.4f, alias probe %.6f\n", fund, alias);
+    }
+
+    // 10. modulation: ENV 2 and LFO move the table position, mod wheel scales level
+    {
+        Osc o; o.shape = 3; o.outStart = o.outEnd = 255;
+        WavetableBank bank; bank.raw.resize (table.size());
+        renderTable ({ o }, bank.raw.data()); bank.build ([] { return false; });
+        WavetableSynth syn; syn.prepare (48000); syn.setBank (&bank);
+        SynthParams sp; sp.position = 0.0f; sp.env2Attack = 0.05f; sp.env2Decay = 0.5f; sp.env2Sustain = 0.0f;
+        sp.mods[0] = { srcEnv2, dstPosition, 0.8f };
+        syn.setParams (sp);
+        juce::AudioBuffer<float> buf (2, 2400); buf.clear();
+        syn.noteOn (60, 1.0f);
+        syn.render (buf, 0, 2400); // 50 ms: end of attack
+        const float atPeak = syn.displayPosition.load();
+        CHECK (atPeak > 0.7f && atPeak <= 0.81f, "env2 -> position at attack peak: %g", atPeak);
+        for (int k = 0; k < 40; ++k) { buf.clear(); syn.render (buf, 0, 2400); }
+        CHECK (syn.displayPosition.load() < 0.05f, "env2 -> position after decay: %g", syn.displayPosition.load());
+
+        sp.mods[0] = { srcLfo, dstPosition, 0.5f }; sp.position = 0.5f; sp.lfoHz = 2.0f; sp.lfoShape = lfoSine;
+        syn.setParams (sp);
+        float lo = 1, hi = 0;
+        for (int k = 0; k < 20; ++k) { buf.clear(); syn.render (buf, 0, 2400); lo = std::min (lo, syn.displayPosition.load()); hi = std::max (hi, syn.displayPosition.load()); }
+        CHECK (lo < 0.1f && hi > 0.9f, "lfo -> position range %g..%g", lo, hi);
+        std::printf ("mod: env2 peak pos %.3f, lfo range %.2f..%.2f\n", atPeak, lo, hi);
+    }
+
+    std::printf (failures == 0 ? "ALL TESTS PASSED\n" : "%d FAILURE(S)\n", failures);
+    return failures == 0 ? 0 : 1;
+}

@@ -1,0 +1,109 @@
+#pragma once
+
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_audio_utils/juce_audio_utils.h>
+#include "dsp/WavetableSynth.h"
+#include "TableRenderer.h"
+#include "RecipeModel.h"
+#include "WavExport.h"
+
+class FmwsProcessor : public juce::AudioProcessor,
+                      private juce::ValueTree::Listener
+{
+public:
+    FmwsProcessor();
+    ~FmwsProcessor() override;
+
+    void prepareToPlay (double sampleRate, int samplesPerBlock) override;
+    void releaseResources() override {}
+    bool isBusesLayoutSupported (const BusesLayout&) const override;
+    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+
+    juce::AudioProcessorEditor* createEditor() override;
+    bool hasEditor() const override { return true; }
+
+    const juce::String getName() const override { return JucePlugin_Name; }
+    bool acceptsMidi() const override { return true; }
+    bool producesMidi() const override { return false; }
+    bool isMidiEffect() const override { return false; }
+    double getTailLengthSeconds() const override { return 0.5; }
+
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return {}; }
+    void changeProgramName (int, const juce::String&) override {}
+
+    void getStateInformation (juce::MemoryBlock&) override;
+    void setStateInformation (const void*, int) override;
+
+    // ---- used by the editor ----
+    juce::AudioProcessorValueTreeState apvts;
+    juce::UndoManager recipeUndo;
+    juce::MidiKeyboardState keyboardState;
+
+    juce::ValueTree recipeTree() { return apvts.state.getOrCreateChildWithName (fmws::ids::Recipe, nullptr); }
+    juce::ValueTree modTree()    { return apvts.state.getOrCreateChildWithName ("Mods", nullptr); }
+
+    // ---- modulation routing (drag a source onto a knob) ----
+    void addMod (int source, int target, float amount = 0.5f);
+    void setModAmount (int source, int target, float amount);
+    void removeMod (int source, int target);
+    juce::Array<fmws::ModSlot> modsForTarget (int target);
+    float getModWheel() const noexcept { return modWheel.load(); }
+    void setModWheel (float v) noexcept { modWheel = juce::jlimit (0.0f, 1.0f, v); }
+    const fmws::WavetableSynth& getSynth() const noexcept { return synth; }
+    fmws::TableRenderer::BankPtr currentBank() const;
+    bool isRendering() const noexcept { return renderer.isBusy(); }
+    std::atomic<uint64_t> bankCounter { 0 }; // bumps every time a new table is ready
+
+    juce::String recipeName() { return recipeTree().getProperty (fmws::ids::name, "Untitled").toString(); }
+    void loadRecipe (const fmws::Recipe&, const juce::String& name, bool undoable = true);
+
+    bool saveRecipeFile (const juce::File&);
+    bool loadRecipeFile (const juce::File&);
+    juce::File exportWavetable (juce::File target = {}); // empty target -> auto-named file in the Wavetables folder
+
+    fmws::ExportOptions exportOptions;
+
+    static juce::File userFolder();
+    static juce::File wavetableFolder()  { return userFolder().getChildFile ("Wavetables"); }
+    static juce::File recipeFolder()     { return userFolder().getChildFile ("Recipes"); }
+    static juce::File legacyRecipeFolder() { return juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile ("Serum Wavetable Recipes"); }
+
+private:
+    static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
+    void requestRender();
+    void treeChanged (juce::ValueTree& t) { if (t == listenedMods || t.getParent() == listenedMods) syncMods(); else requestRender(); }
+    void valueTreePropertyChanged (juce::ValueTree& t, const juce::Identifier&) override { treeChanged (t); }
+    void valueTreeChildAdded (juce::ValueTree& p, juce::ValueTree&) override { treeChanged (p); }
+    void valueTreeChildRemoved (juce::ValueTree& p, juce::ValueTree&, int) override { treeChanged (p); }
+    void valueTreeChildOrderChanged (juce::ValueTree& p, int, int) override { treeChanged (p); }
+    void valueTreeRedirected (juce::ValueTree&) override { requestRender(); syncMods(); }
+    void syncMods();
+    juce::ValueTree listenedMods;
+    struct AtomicSlot { std::atomic<int> source { -1 }, target { -1 }; std::atomic<float> amount { 0.0f }; };
+    std::array<AtomicSlot, fmws::kMaxModSlots> modSlots;
+    std::atomic<float> modWheel { 0.0f };
+
+    fmws::TableRenderer renderer;
+    fmws::WavetableSynth synth;
+
+    void attachRecipeListener();
+    juce::ValueTree listenedRecipe;
+
+    juce::SpinLock bankLock;
+    fmws::TableRenderer::BankPtr publishedBank, audioBank;
+
+    std::atomic<float>* pPosition = nullptr, *pAttack = nullptr, *pDecay = nullptr, *pSustain = nullptr,
+                      *pRelease = nullptr, *pLevel = nullptr, *pVoices = nullptr, *pMono = nullptr, *pGlide = nullptr,
+                      *pE2A = nullptr, *pE2D = nullptr, *pE2S = nullptr, *pE2R = nullptr, *pLfoRate = nullptr, *pLfoSync = nullptr,
+                      *pLfoDiv = nullptr, *pLfoShape = nullptr, *pLfoRetrig = nullptr, *pTranspose = nullptr;
+public:
+    static constexpr int kNumDivs = 9;
+    static const char* divName (int i);
+    static double divBeats (int i);
+private:
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FmwsProcessor)
+};
