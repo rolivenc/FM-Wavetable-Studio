@@ -16,6 +16,7 @@ public:
         modHost.add       = [this] (int s, int t) { proc.addMod (s, t, t == dstPitch ? 0.25f : 0.5f); };
         modHost.setAmount = [this] (int s, int t, float a) { proc.setModAmount (s, t, a); };
         modHost.remove    = [this] (int s, int t) { proc.removeMod (s, t); };
+        modHost.setBipolar = [this] (int s, int t, bool b) { proc.setModBipolar (s, t, b); };
         modHost.beginGesture = [this] { proc.recipeUndo.beginNewTransaction ("Mod amount"); };
 
         // ---- header ----
@@ -61,6 +62,7 @@ public:
             proc.recipeUndo.beginNewTransaction ("Mute");
             n.setProperty (ids::mute, ! (bool) n.getProperty (ids::mute, false), &proc.recipeUndo);
         };
+        stack.onContextMenu = [this] (int i) { oscMenu (i); };
         stack.onMove = [this] (int from, int to)
         {
             proc.recipeUndo.beginNewTransaction ("Move oscillator");
@@ -89,7 +91,7 @@ public:
         knob (ampA, "attack"); knob (ampD, "decay"); knob (ampS, "sustain"); knob (ampR, "release");
         knob (e2A, "env2a"); knob (e2D, "env2d"); knob (e2S, "env2s"); knob (e2R, "env2r");
         knob (lfoRate, "lforate"); knob (lfoDiv, "lfodiv");
-        knob (wtPos, "position"); knob (level, "level"); knob (pitch, "transpose"); knob (glide, "glide");
+        knob (wtPos, "position"); knob (level, "level"); knob (pitch, "transpose");
         pitch.getProperties().set ("bipolar", true);
         lfoDiv.setMouseDragSensitivity (300);
 
@@ -108,20 +110,12 @@ public:
 
         toggle (lfoSync, "lfosync", "Sync the LFO to the host tempo");
         toggle (lfoRetrig, "lforetrig", "Restart the LFO on every note");
-        toggle (mono, "mono", "Mono legato (with GLIDE)");
         lfoSync.onStateChange = [this] { updateRateKnob(); };
 
         mwView.get = [this] { return proc.getModWheel(); };
         mwView.set = [this] (float v) { proc.setModWheel (v); };
         addAndMakeVisible (mwView);
 
-        voices.setSliderStyle (juce::Slider::LinearBar);
-        voices.setColour (juce::Slider::trackColourId, juce::Colour (0xff2f4a57));
-        voices.setTooltip ("Voices");
-        voicesAtt = std::make_unique<APVTS::SliderAttachment> (proc.apvts, "voices", voices);
-        voices.textFromValueFunction = [] (double v) { return juce::String ((int) v) + " VOICES"; };
-        voices.updateText();
-        addAndMakeVisible (voices);
 
         keyboard.setAvailableRange (24, 107);
         keyboard.setKeyPressBaseOctave (4);
@@ -179,10 +173,10 @@ public:
         nameLabel.setBounds (h);
 
         auto body = juce::Rectangle<int> (8, 44, getWidth() - 16, baseH - 52);
-        strip = body.removeFromBottom (126);
+        strip = body.removeFromBottom (124);
         body.removeFromBottom (8);
 
-        oscPanel = body.removeFromLeft (156);
+        oscPanel = body.removeFromLeft (150);
         {
             auto o = oscPanel.reduced (5, 5);
             o.removeFromTop (20);
@@ -194,7 +188,7 @@ public:
             stack.setSize (o.getWidth() - (stack.getHeight() > o.getHeight() ? 6 : 0), stack.getHeight());
         }
         body.removeFromLeft (8);
-        oscEditor.setBounds (body.removeFromBottom (116));
+        oscEditor.setBounds (body.removeFromBottom (118));
         body.removeFromBottom (8);
         tableView.setBounds (body);
 
@@ -215,8 +209,8 @@ public:
         float lo = pos, hi = pos;
         for (auto& m : proc.modsForTarget (dstPosition))
         {
-            const float lim = m.source == srcLfo ? -std::abs (m.amount) : 0.0f; // bipolar LFO swings both ways
-            lo = juce::jmin (lo, pos + juce::jmin (m.amount, lim)); hi = juce::jmax (hi, pos + juce::jmax (m.amount, -lim));
+            if (m.bipolar) { lo -= std::abs (m.amount); hi += std::abs (m.amount); }
+            else if (m.amount >= 0) hi += m.amount; else lo += m.amount;
         }
         tableView.setModRange (juce::jlimit (0.0f, 1.0f, lo), juce::jlimit (0.0f, 1.0f, hi));
 
@@ -230,7 +224,7 @@ public:
         addBtn.setEnabled (n < kMaxOscs);
 
         lfoView.repaint(); mwView.repaint(); env2View.repaint();
-        for (auto* k : { &ampA, &ampD, &ampS, &ampR, &e2A, &e2D, &e2S, &e2R, &lfoRate, &lfoDiv, &wtPos, &level, &pitch, &glide })
+        for (auto* k : { &ampA, &ampD, &ampS, &ampR, &e2A, &e2D, &e2S, &e2R, &lfoRate, &lfoDiv, &wtPos, &level, &pitch })
             if (k->isVisible()) k->repaint();
     }
 
@@ -265,7 +259,8 @@ private:
     void knob (ModKnob& k, const juce::String& id)
     {
         k.setColour (juce::Slider::rotarySliderFillColourId, theme::stripText);
-        k.setTooltip (proc.apvts.getParameter (id)->getName (64));
+        k.setTooltip (proc.apvts.getParameter (id)->getName (64) + "  (right-click to type)");
+        k.title = proc.apvts.getParameter (id)->getName (64).toUpperCase();
         atts.push_back (std::make_unique<APVTS::SliderAttachment> (proc.apvts, id, k));
         addAndMakeVisible (k);
     }
@@ -293,10 +288,15 @@ private:
     {
         dividers.clear(); stripTitles.clear();
         auto s = strip.reduced (10, 6);
-        const int kw = 42, kh = 56;
+        const int kw = 40, kh = 54;
         auto section = [&] (int w) { auto a = s.removeFromLeft (w); if (s.getWidth() > 0) { dividers.add (s.getX() + 4); s.removeFromLeft (9); } return a; };
         auto title = [&] (juce::Rectangle<int>& a, const juce::String& t) { stripTitles.add ({ t, a.removeFromTop (18).toFloat() }); a.removeFromTop (2); };
         auto chipRow = [&] (juce::Rectangle<int>& a, ModSourceChip& c, int w) { c.setBounds (a.removeFromTop (18).removeFromLeft (w)); a.removeFromTop (2); };
+
+        // MOD WHEEL first, like on a keyboard
+        auto mw = section (42);
+        chipRow (mw, mwChip, 42);
+        mwView.setBounds (mw.withSizeKeepingCentre (28, mw.getHeight()));
 
         // AMP
         auto amp = section (4 * kw);
@@ -306,16 +306,16 @@ private:
 
         // ENV 2
         auto e2 = section (4 * kw);
-        chipRow (e2, env2Chip, 64);
+        chipRow (e2, env2Chip, 62);
         { auto row = e2.removeFromTop (kh); for (auto* k : { &e2A, &e2D, &e2S, &e2R }) k->setBounds (row.removeFromLeft (kw)); }
         e2.removeFromTop (4); env2View.setBounds (e2);
 
         // LFO
-        auto lfo = section (172);
+        auto lfo = section (164);
         chipRow (lfo, lfoChip, 52);
         {
             auto row = lfo.removeFromTop (kh);
-            auto k = row.removeFromLeft (kw + 6); lfoRate.setBounds (k); lfoDiv.setBounds (k);
+            auto k = row.removeFromLeft (kw + 4); lfoRate.setBounds (k); lfoDiv.setBounds (k);
             row.removeFromLeft (6);
             lfoShape.setBounds (row.removeFromTop (22)); row.removeFromTop (5);
             auto b = row.removeFromTop (20);
@@ -323,24 +323,71 @@ private:
         }
         lfo.removeFromTop (4); lfoView.setBounds (lfo);
 
-        // MOD WHEEL
-        auto mw = section (46);
-        chipRow (mw, mwChip, 46);
-        mwView.setBounds (mw.withSizeKeepingCentre (22, mw.getHeight()));
-
         // VOICE
         auto v = s;
         {
             auto t = v.removeFromTop (18);
-            velChip.setBounds (t.removeFromRight (62));
+            velChip.setBounds (t.removeFromRight (58));
             stripTitles.add ({ "VOICE", t.toFloat() });
             v.removeFromTop (2);
         }
-        { auto row = v.removeFromTop (kh); for (auto* k : { &wtPos, &level, &pitch, &glide }) k->setBounds (row.removeFromLeft (kw)); }
-        v.removeFromTop (4);
-        auto b = v.removeFromTop (20);
-        mono.setBounds (b.removeFromLeft (46)); b.removeFromLeft (4);
-        voices.setBounds (b);
+        { auto row = v.removeFromTop (kh); for (auto* k : { &wtPos, &level, &pitch }) k->setBounds (row.removeFromLeft (kw + 2)); }
+    }
+
+    void oscMenu (int i)
+    {
+        juce::PopupMenu m;
+        auto n = recipe.getChild (i);
+        const bool muted = (bool) n.getProperty (ids::mute, false);
+        const int count = recipe.getNumChildren();
+        m.addSectionHeader ("OSC " + juce::String (i + 1) + "  " + shapeName ((int) n.getProperty (ids::shape, 0)));
+        m.addItem ("Add sine above", count < kMaxOscs, false, [this, i] { insertOsc (i); });
+        m.addItem ("Add sine below", count < kMaxOscs, false, [this, i] { insertOsc (i + 1); });
+        m.addItem ("Duplicate", count < kMaxOscs, false, [this] { dupOsc(); });
+        m.addSeparator();
+        m.addItem ("Copy settings", [this, n] { clipboardOsc = n.createCopy(); });
+        m.addItem ("Paste settings", clipboardOsc.isValid(), false, [this, i]
+        {
+            proc.recipeUndo.beginNewTransaction ("Paste oscillator");
+            recipe.getChild (i).copyPropertiesFrom (clipboardOsc, &proc.recipeUndo);
+        });
+        m.addItem ("Reset to sine", [this, i]
+        {
+            proc.recipeUndo.beginNewTransaction ("Reset oscillator");
+            recipe.getChild (i).copyPropertiesFrom (oscToTree (Osc()), &proc.recipeUndo);
+        });
+        m.addSeparator();
+        m.addItem (muted ? "Unmute" : "Mute", [this, i, muted]
+        {
+            proc.recipeUndo.beginNewTransaction ("Mute");
+            recipe.getChild (i).setProperty (ids::mute, ! muted, &proc.recipeUndo);
+        });
+        m.addItem ("Solo (mute the others)", count > 1, false, [this, i]
+        {
+            proc.recipeUndo.beginNewTransaction ("Solo");
+            for (int k = 0; k < recipe.getNumChildren(); ++k) recipe.getChild (k).setProperty (ids::mute, k != i, &proc.recipeUndo);
+        });
+        m.addItem ("Unmute all", [this]
+        {
+            proc.recipeUndo.beginNewTransaction ("Unmute all");
+            for (auto c : recipe) c.setProperty (ids::mute, false, &proc.recipeUndo);
+        });
+        m.addSeparator();
+        m.addItem ("Move up", i > 0, false, [this] { moveSel (-1); });
+        m.addItem ("Move down", i < count - 1, false, [this] { moveSel (1); });
+        m.addItem ("Move to top", i > 0, false, [this, i] { proc.recipeUndo.beginNewTransaction ("Move"); recipe.moveChild (i, 0, &proc.recipeUndo); select (0); });
+        m.addItem ("Move to bottom", i < count - 1, false, [this, i, count] { proc.recipeUndo.beginNewTransaction ("Move"); recipe.moveChild (i, count - 1, &proc.recipeUndo); select (count - 1); });
+        m.addSeparator();
+        m.addItem ("Delete", count > 1, false, [this] { delOsc(); });
+        m.showMenuAsync (juce::PopupMenu::Options());
+    }
+
+    void insertOsc (int at)
+    {
+        if (recipe.getNumChildren() >= kMaxOscs) return;
+        proc.recipeUndo.beginNewTransaction ("Add oscillator");
+        recipe.addChild (oscToTree (Osc()), at, &proc.recipeUndo);
+        select (at);
     }
 
     void select (int i)
@@ -506,25 +553,24 @@ private:
     ModKnob e2A { "A", -1, &modHost }, e2D { "D", -1, &modHost }, e2S { "S", -1, &modHost }, e2R { "R", -1, &modHost };
     ModKnob lfoRate { "RATE", dstLfoRate, &modHost }, lfoDiv { "RATE", dstLfoRate, &modHost };
     ModKnob wtPos { "WT POS", dstPosition, &modHost }, level { "LEVEL", dstLevel, &modHost },
-            pitch { "PITCH", dstPitch, &modHost }, glide { "GLIDE", -1, &modHost };
+            pitch { "PITCH", dstPitch, &modHost };
     EnvView ampView, env2View;
     LfoView lfoView;
     ModWheelView mwView;
     juce::ComboBox lfoShape;
-    juce::TextButton lfoSync { "SYNC" }, lfoRetrig { "RETRIG" }, mono { "MONO" };
-    juce::Slider voices;
+    juce::TextButton lfoSync { "SYNC" }, lfoRetrig { "RETRIG" };
     juce::MidiKeyboardComponent keyboard;
 
     std::vector<std::unique_ptr<APVTS::SliderAttachment>> atts;
     std::vector<std::unique_ptr<APVTS::ButtonAttachment>> btnAtts;
     std::unique_ptr<APVTS::ComboBoxAttachment> shapeAtt;
-    std::unique_ptr<APVTS::SliderAttachment> voicesAtt;
 
     juce::Rectangle<int> oscPanel, strip;
     juce::Array<int> dividers;
     juce::Array<Title> stripTitles;
     uint64_t lastCounter = ~0ull;
     std::unique_ptr<juce::FileChooser> chooser;
+    juce::ValueTree clipboardOsc;
 };
 
 // ============================================================================

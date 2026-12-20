@@ -40,7 +40,7 @@ inline float lfoValue (int shape, double phase, float sh) // bipolar -1..1
     }
 }
 
-struct ModSlot { int source = -1, target = -1; float amount = 0.0f; };
+struct ModSlot { int source = -1, target = -1; float amount = 0.0f; bool bipolar = false; };
 constexpr int kMaxModSlots = 8;
 
 struct SynthParams
@@ -50,7 +50,7 @@ struct SynthParams
     float env2Attack = 0.5f, env2Decay = 1.0f, env2Sustain = 0.0f, env2Release = 0.5f;
     float lfoHz = 1.0f; int lfoShape = lfoSine; bool lfoRetrig = true;
     float gain = 0.5f;      // linear
-    int   voices = 8;
+    int   voices = 16;
     float glide = 0.0f;     // seconds
     bool  mono = false;
     float modWheel = 0.0f;  // 0..1
@@ -140,13 +140,14 @@ public:
         const float nyq = (float) sr * 0.5f;
         const int lastFrame = bank->numFrames - 1;
 
-        // per-target routing, gathered once per block
-        float amt[numModTargets][numModSources] {};
+        // per-target routing, gathered once per block.
+        // Every source is first made unipolar 0..1 (LFO: -1..1 -> 0..1); a bipolar routing maps it to -1..1.
+        float amtU[numModTargets][numModSources] {}, amtB[numModTargets][numModSources] {};
         bool anyRate = false;
         for (auto& m : params.mods)
             if (m.source >= 0 && m.source < numModSources && m.target >= 0 && m.target < numModTargets)
             {
-                amt[m.target][m.source] += m.amount;
+                (m.bipolar ? amtB : amtU)[m.target][m.source] += m.amount;
                 anyRate |= m.target == dstLfoRate;
             }
 
@@ -169,8 +170,8 @@ public:
 
                 const float e2 = v.env2.getNextSample();
                 const float lfo = lfoValue (params.lfoShape, v.lfoPhase, v.sh);
-                const float src[numModSources] = { e2, lfo, wheel, v.velocity };
-                auto modFor = [&] (int t) { float m = 0; for (int k = 0; k < numModSources; ++k) m += amt[t][k] * src[k]; return m; };
+                const float src[numModSources] = { e2, 0.5f * (lfo + 1.0f), wheel, v.velocity }; // all 0..1
+                auto modFor = [&] (int t) { float m = 0; for (int k = 0; k < numModSources; ++k) m += amtU[t][k] * src[k] + amtB[t][k] * (2.0f * src[k] - 1.0f); return m; };
 
                 // LFO (per voice, so its rate can be modulated per voice)
                 double rate = params.lfoHz;

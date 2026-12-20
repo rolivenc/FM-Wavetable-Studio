@@ -17,10 +17,15 @@ rendered by the original C# code.
 - **DRAG TO SERUM:** drag the tile onto a Serum 2 oscillator. The WAV is 32-bit float with 2048-sample
   frames and Xfer's `clm` marker, so Serum loads it with no import settings. Click the tile instead
   to save the WAV and show it in Explorer/Finder.
-- **Preview modulation:** a second envelope (ENV 2), an LFO (6 shapes, tempo sync, retrigger) and the
-  mod wheel (CC1 or the on-screen wheel), plus velocity. Drag a source chip onto WT POS, LEVEL, PITCH or
-  LFO RATE (or onto the wave display) like in Serum. Drag the coloured ring to set the depth; right-click
-  a knob to change or remove a routing.
+- **Preview modulation:** mod wheel (CC1 or the on-screen wheel), a second envelope (ENV 2), an LFO
+  (6 shapes, tempo sync, retrigger) and velocity. Drag a source chip onto WT POS, LEVEL, PITCH or LFO RATE
+  (or onto the wave display). The coloured arc on the knob ring is the modulation: drag it up/down to set
+  the depth (Shift = fine), double-click it to zero it. Routings are unipolar (upward from the knob) by
+  default; switch one to bipolar in its right-click panel.
+- **Right-click any knob** to type an exact value and every modulation amount on it.
+- Oscillator list: drag rows to reorder, right-click for add above/below, duplicate, copy/paste settings,
+  reset, mute/solo, move, delete. Click the blue arrow to mute.
+- Shape ◀ ▶ buttons step through the shapes. FM / OUTPUT morph curves: drag the curve up/down to bend it.
 - 2D / 3D wave display: drag on it or on the frame bar to scan. A white dot shows where playing notes are.
 - Undo/redo, randomize, and recipes saved as `.xml` in the **original app's format** (old recipes
   from `~/Serum Wavetable Recipes` open here, and new ones open in the old app).

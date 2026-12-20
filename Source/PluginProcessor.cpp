@@ -47,10 +47,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout FmwsProcessor::createLayout(
     l.add (std::make_unique<AudioParameterBool> (ParameterID { "lforetrig", 1 }, "LFO Retrig", true));
     l.add (std::make_unique<AudioParameterInt> (ParameterID { "transpose", 1 }, "Transpose", -24, 24, 0,
         AudioParameterIntAttributes().withStringFromValueFunction ([] (int v, int) { return (v > 0 ? "+" : "") + String (v) + " st"; })));
-    l.add (std::make_unique<AudioParameterInt> (ParameterID { "voices", 1 }, "Voices", 1, WavetableSynth::kMaxVoices, 8));
-    l.add (std::make_unique<AudioParameterBool> (ParameterID { "mono", 1 }, "Mono", false));
-    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "glide", 1 }, "Glide", timeRange (0.0f, 2.0f, 0.15f), 0.0f,
-        AudioParameterFloatAttributes().withStringFromValueFunction (secs)));
     return l;
 }
 
@@ -64,9 +60,7 @@ FmwsProcessor::FmwsProcessor()
     pSustain  = apvts.getRawParameterValue ("sustain");
     pRelease  = apvts.getRawParameterValue ("release");
     pLevel    = apvts.getRawParameterValue ("level");
-    pVoices   = apvts.getRawParameterValue ("voices");
-    pMono     = apvts.getRawParameterValue ("mono");
-    pGlide    = apvts.getRawParameterValue ("glide");
+
     pE2A = apvts.getRawParameterValue ("env2a"); pE2D = apvts.getRawParameterValue ("env2d");
     pE2S = apvts.getRawParameterValue ("env2s"); pE2R = apvts.getRawParameterValue ("env2r");
     pLfoRate = apvts.getRawParameterValue ("lforate"); pLfoSync = apvts.getRawParameterValue ("lfosync");
@@ -138,9 +132,7 @@ void FmwsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
     p.position = pPosition->load();
     p.attack = pAttack->load(); p.decay = pDecay->load(); p.sustain = pSustain->load(); p.release = pRelease->load();
     p.gain = juce::Decibels::decibelsToGain (pLevel->load());
-    p.voices = (int) pVoices->load();
-    p.mono = pMono->load() > 0.5f;
-    p.glide = pGlide->load();
+
     p.env2Attack = pE2A->load(); p.env2Decay = pE2D->load(); p.env2Sustain = pE2S->load(); p.env2Release = pE2R->load();
     p.lfoShape = (int) pLfoShape->load();
     p.lfoRetrig = pLfoRetrig->load() > 0.5f;
@@ -161,7 +153,7 @@ void FmwsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
     }
     p.modWheel = modWheel.load();
     for (int i = 0; i < kMaxModSlots; ++i)
-        p.mods[(size_t) i] = { modSlots[(size_t) i].source.load(), modSlots[(size_t) i].target.load(), modSlots[(size_t) i].amount.load() };
+        p.mods[(size_t) i] = { modSlots[(size_t) i].source.load(), modSlots[(size_t) i].target.load(), modSlots[(size_t) i].amount.load(), modSlots[(size_t) i].bipolar.load() };
     synth.setParams (p);
 
     int pos = 0;
@@ -198,6 +190,7 @@ void FmwsProcessor::syncMods()
         modSlots[(size_t) i].source = (int) c.getProperty ("src", -1);
         modSlots[(size_t) i].target = (int) c.getProperty ("dst", -1);
         modSlots[(size_t) i].amount = (float) c.getProperty ("amt", 0.0f);
+        modSlots[(size_t) i].bipolar = (bool) c.getProperty ("bi", false);
         ++i;
     }
     for (; i < kMaxModSlots; ++i) modSlots[(size_t) i].source = -1;
@@ -225,6 +218,14 @@ void FmwsProcessor::setModAmount (int s, int t, float amount)
     if (m.isValid()) m.setProperty ("amt", juce::jlimit (-1.0f, 1.0f, amount), &recipeUndo);
 }
 
+void FmwsProcessor::setModBipolar (int s, int t, bool bi)
+{
+    auto m = findMod (modTree(), s, t);
+    if (! m.isValid()) return;
+    recipeUndo.beginNewTransaction ("Mod polarity");
+    m.setProperty ("bi", bi, &recipeUndo);
+}
+
 void FmwsProcessor::removeMod (int s, int t)
 {
     auto mods = modTree();
@@ -238,7 +239,7 @@ juce::Array<ModSlot> FmwsProcessor::modsForTarget (int t)
 {
     juce::Array<ModSlot> r;
     for (auto c : modTree())
-        if ((int) c.getProperty ("dst") == t) r.add ({ (int) c.getProperty ("src"), t, (float) c.getProperty ("amt") });
+        if ((int) c.getProperty ("dst") == t) r.add ({ (int) c.getProperty ("src"), t, (float) c.getProperty ("amt"), (bool) c.getProperty ("bi", false) });
     return r;
 }
 

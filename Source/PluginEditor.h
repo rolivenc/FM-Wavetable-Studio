@@ -16,7 +16,7 @@ public:
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
 
-    static constexpr int baseW = 820, baseH = 488, keysH = 54;
+    static constexpr int baseW = 760, baseH = 432, keysH = 54;
     void setKeysVisible (bool);
 
 private:

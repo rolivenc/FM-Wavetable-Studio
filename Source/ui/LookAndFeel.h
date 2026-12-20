@@ -128,12 +128,11 @@ public:
         const float ang = KnobGeom::a0 + pos * (KnobGeom::a1 - KnobGeom::a0);
         const auto stroke = juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
 
+        // faint ring: the coloured arcs on it belong to modulation (drawn by ModKnob); the notch shows the value
         juce::Path track; track.addCentredArc (k.c.x, k.c.y, k.valR, k.valR, 0, KnobGeom::a0, KnobGeom::a1, true);
-        g.setColour (onStrip ? theme::stripLo : juce::Colour (0xff2c363b));
+        g.setColour (onStrip ? theme::stripLo.withAlpha (0.7f) : juce::Colour (0xff2a3337));
         g.strokePath (track, stroke);
-        juce::Path arc; arc.addCentredArc (k.c.x, k.c.y, k.valR, k.valR, 0, bipolar ? (KnobGeom::a0 + KnobGeom::a1) * 0.5f : KnobGeom::a0, ang, true);
-        g.setColour (! s.isEnabled() ? theme::textDim : onStrip ? theme::stripText : lit);
-        g.strokePath (arc, stroke);
+        juce::ignoreUnused (bipolar);
 
         // body with soft drop shadow
         g.setColour (juce::Colours::black.withAlpha (onStrip ? 0.22f : 0.35f));

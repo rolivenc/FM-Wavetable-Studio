@@ -208,6 +208,7 @@ public:
     std::function<void (int)> onSelect;
     std::function<void (int, int)> onMove;
     std::function<void (int)> onToggleMute;
+    std::function<void (int)> onContextMenu;
 
     explicit OscStackView (juce::ValueTree r) { setRecipe (r); }
     ~OscStackView() override { recipe.removeListener (this); }
@@ -229,7 +230,7 @@ public:
             g.setColour (sel ? juce::Colour (0xff2f4a57) : (i % 2 ? theme::panel : theme::panel.brighter (0.03f)));
             g.fillRect (row.reduced (0, 0.5f));
             if (sel) { g.setColour (theme::wave); g.fillRect (row.getX(), row.getY() + 1, 2.0f, row.getHeight() - 2); }
-            if (i == dragFrom && dragTo >= 0) { g.setColour (juce::Colours::black.withAlpha (0.3f)); g.fillRect (row); }
+            if (i == dragFrom && dragTo >= 0) { g.setColour (juce::Colours::black.withAlpha (0.45f)); g.fillRect (row); continue; }
 
             auto a = row.reduced (6, 0);
             g.setFont (theme::label (11.0f)); g.setColour (theme::textDim);
@@ -252,10 +253,21 @@ public:
             if (o.harmonic > 0) t << " x" << (o.harmonic + 1);
             g.drawText (t, a.reduced (2, 0), juce::Justification::centredLeft, true);
         }
-        if (dragTo >= 0 && dragTo != dragFrom)
+        if (dragTo >= 0)
         {
-            g.setColour (theme::wave);
-            g.fillRect (2, (dragTo > dragFrom ? dragTo + 1 : dragTo) * rowH - 1, getWidth() - 4, 2);
+            if (dragTo != dragFrom)
+            {
+                g.setColour (theme::wave);
+                g.fillRect (2, (dragTo > dragFrom ? dragTo + 1 : dragTo) * rowH - 1, getWidth() - 4, 2);
+            }
+            // the row being dragged follows the mouse
+            const auto o = treeToOsc (recipe.getChild (dragFrom));
+            auto ghost = juce::Rectangle<float> (0, (float) dragY - rowH * 0.5f, (float) getWidth(), (float) rowH).reduced (1);
+            g.setColour (juce::Colour (0xee2f4a57)); g.fillRoundedRectangle (ghost, 3.0f);
+            g.setColour (theme::wave); g.drawRoundedRectangle (ghost, 3.0f, 1.0f);
+            g.setFont (theme::regular (13.0f)); g.setColour (juce::Colours::white);
+            g.drawText (juce::String (dragFrom + 1) + "   " + shapeName (o.shape) + (o.power > 0 ? juce::String ("  ") + powerName (o.power) : juce::String()),
+                        ghost.reduced (8, 0), juce::Justification::centredLeft);
         }
     }
 
@@ -263,23 +275,28 @@ public:
     {
         const int i = e.y / rowH;
         if (i < 0 || i >= recipe.getNumChildren()) return;
+        if (e.mods.isPopupMenu()) { if (onSelect) onSelect (i); if (onContextMenu) onContextMenu (i); return; }
         if (e.x > getWidth() - 14) { if (onToggleMute) onToggleMute (i); return; }
         dragFrom = i; dragTo = -1;
         if (onSelect) onSelect (i);
     }
     void mouseDrag (const juce::MouseEvent& e) override
     {
-        if (dragFrom < 0 || e.getDistanceFromDragStart() < 5) return;
-        dragTo = juce::jlimit (0, recipe.getNumChildren() - 1, e.y / rowH);
+        if (dragFrom < 0 || e.getDistanceFromDragStart() < 4) return;
+        setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+        dragY = juce::jlimit (0, getHeight(), e.y);
+        dragTo = juce::jlimit (0, recipe.getNumChildren() - 1, dragY / rowH);
+        if (auto* vp = findParentComponentOfClass<juce::Viewport>()) vp->autoScroll (e.getEventRelativeTo (vp).x, e.getEventRelativeTo (vp).y, 16, 6);
         repaint();
     }
     void mouseUp (const juce::MouseEvent&) override
     {
         if (dragFrom >= 0 && dragTo >= 0 && dragTo != dragFrom && onMove) onMove (dragFrom, dragTo);
-        dragFrom = dragTo = -1; repaint();
+        dragFrom = dragTo = -1; setMouseCursor (juce::MouseCursor::NormalCursor); repaint();
     }
 
 private:
+    int dragY = 0;
     static void drawArrow (juce::Graphics& g, juce::Rectangle<float> r, bool down, juce::Colour c)
     {
         juce::Path p;

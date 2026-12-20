@@ -49,6 +49,7 @@ public:
     void addMod (int source, int target, float amount = 0.5f);
     void setModAmount (int source, int target, float amount);
     void removeMod (int source, int target);
+    void setModBipolar (int source, int target, bool bipolar);
     juce::Array<fmws::ModSlot> modsForTarget (int target);
     float getModWheel() const noexcept { return modWheel.load(); }
     void setModWheel (float v) noexcept { modWheel = juce::jlimit (0.0f, 1.0f, v); }
@@ -82,7 +83,7 @@ private:
     void valueTreeRedirected (juce::ValueTree&) override { requestRender(); syncMods(); }
     void syncMods();
     juce::ValueTree listenedMods;
-    struct AtomicSlot { std::atomic<int> source { -1 }, target { -1 }; std::atomic<float> amount { 0.0f }; };
+    struct AtomicSlot { std::atomic<int> source { -1 }, target { -1 }; std::atomic<float> amount { 0.0f }; std::atomic<bool> bipolar { false }; };
     std::array<AtomicSlot, fmws::kMaxModSlots> modSlots;
     std::atomic<float> modWheel { 0.0f };
 
@@ -96,7 +97,7 @@ private:
     fmws::TableRenderer::BankPtr publishedBank, audioBank;
 
     std::atomic<float>* pPosition = nullptr, *pAttack = nullptr, *pDecay = nullptr, *pSustain = nullptr,
-                      *pRelease = nullptr, *pLevel = nullptr, *pVoices = nullptr, *pMono = nullptr, *pGlide = nullptr,
+                      *pRelease = nullptr, *pLevel = nullptr,
                       *pE2A = nullptr, *pE2D = nullptr, *pE2S = nullptr, *pE2R = nullptr, *pLfoRate = nullptr, *pLfoSync = nullptr,
                       *pLfoDiv = nullptr, *pLfoShape = nullptr, *pLfoRetrig = nullptr, *pTranspose = nullptr;
 public:

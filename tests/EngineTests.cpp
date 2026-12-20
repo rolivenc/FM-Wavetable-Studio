@@ -165,11 +165,19 @@ int main()
         for (int k = 0; k < 40; ++k) { buf.clear(); syn.render (buf, 0, 2400); }
         CHECK (syn.displayPosition.load() < 0.05f, "env2 -> position after decay: %g", syn.displayPosition.load());
 
-        sp.mods[0] = { srcLfo, dstPosition, 0.5f }; sp.position = 0.5f; sp.lfoHz = 2.0f; sp.lfoShape = lfoSine;
+        // unipolar (default): LFO sweeps from the knob upward only, full depth used
+        sp.mods[0] = { srcLfo, dstPosition, 0.5f, false }; sp.position = 0.25f; sp.lfoHz = 2.0f; sp.lfoShape = lfoSine;
+        syn.setParams (sp);
+        float ulo = 1, uhi = 0;
+        for (int k = 0; k < 20; ++k) { buf.clear(); syn.render (buf, 0, 2400); ulo = std::min (ulo, syn.displayPosition.load()); uhi = std::max (uhi, syn.displayPosition.load()); }
+        CHECK (ulo > 0.24f && ulo < 0.3f && uhi > 0.7f && uhi < 0.76f, "unipolar lfo range %g..%g", ulo, uhi);
+        // bipolar: swings both ways around the knob
+        sp.mods[0] = { srcLfo, dstPosition, 0.5f, true }; sp.position = 0.5f;
         syn.setParams (sp);
         float lo = 1, hi = 0;
         for (int k = 0; k < 20; ++k) { buf.clear(); syn.render (buf, 0, 2400); lo = std::min (lo, syn.displayPosition.load()); hi = std::max (hi, syn.displayPosition.load()); }
-        CHECK (lo < 0.1f && hi > 0.9f, "lfo -> position range %g..%g", lo, hi);
+        CHECK (lo < 0.1f && hi > 0.9f, "bipolar lfo -> position range %g..%g", lo, hi);
+        std::printf ("mod: unipolar lfo %.2f..%.2f\n", ulo, uhi);
         std::printf ("mod: env2 peak pos %.3f, lfo range %.2f..%.2f\n", atPeak, lo, hi);
     }
 
