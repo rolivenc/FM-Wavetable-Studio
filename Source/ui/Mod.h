@@ -133,12 +133,13 @@ private:
                 r->bi.setTooltip ("Bipolar: modulate both ways around the knob (an LFO then swings above AND below)");
                 r->bi.onClick = [this, r, s] { host->setBipolar (s, modTarget, r->bi.getToggleState()); if (slider) slider->repaint(); };
                 r->del.setTooltip ("Remove");
-                r->del.onClick = [this, s]
+                juce::Component::SafePointer<ValuePanel> safeSelf (this); // made out here: MSVC can't form it inside a nested lambda
+                r->del.onClick = [this, s, safeSelf]
                 {
                     host->remove (s, modTarget);
                     if (slider) slider->repaint();
-                    juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<ValuePanel> (this)]
-                        { if (safe) { safe->rebuildMods(); safe->resized(); safe->repaint(); } });
+                    juce::MessageManager::callAsync ([safeSelf]
+                        { if (auto* p = safeSelf.getComponent()) { p->rebuildMods(); p->resized(); p->repaint(); } });
                 };
                 for (auto* c : std::initializer_list<juce::Component*> { &r->amount, &r->bi, &r->del }) addAndMakeVisible (c);
             }
