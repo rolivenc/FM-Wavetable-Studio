@@ -4,6 +4,57 @@ using namespace fmws;
 using APVTS = juce::AudioProcessorValueTreeState;
 
 // ============================================================================
+// Plugin name in the header; click for About
+class TitleButton : public juce::Button
+{
+public:
+    TitleButton() : juce::Button ("FM WAVETABLE STUDIO") { setTooltip ("About FM Wavetable Studio"); setMouseCursor (juce::MouseCursor::PointingHandCursor); }
+    void paintButton (juce::Graphics& g, bool over, bool) override
+    {
+        g.setFont (theme::label (18.0f));
+        g.setColour (over ? juce::Colours::white : theme::text);
+        g.drawText ("FM WAVETABLE STUDIO", getLocalBounds(), juce::Justification::centredLeft);
+    }
+};
+
+class AboutOverlay : public juce::Component
+{
+public:
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (juce::Colours::black.withAlpha (0.6f));
+        auto card = getLocalBounds().toFloat().withSizeKeepingCentre (420, 290);
+        theme::panelBox (g, card, theme::panel, 6.0f);
+        auto r = card.reduced (26, 20);
+
+        g.setColour (theme::text); g.setFont (theme::label (26.0f));
+        g.drawText ("FM WAVETABLE STUDIO", r.removeFromTop (30), juce::Justification::centred);
+        g.setColour (theme::textDim); g.setFont (theme::value (12.0f));
+        g.drawText ("Version " JucePlugin_VersionString, r.removeFromTop (18), juce::Justification::centred);
+        r.removeFromTop (14);
+
+        auto block = [&] (const juce::String& head, const juce::String& who, const juce::String& what)
+        {
+            theme::sectionTitle (g, r.removeFromTop (16), head);
+            r.removeFromTop (4);
+            g.setColour (theme::text); g.setFont (theme::label (16.0f));
+            g.drawText (who, r.removeFromTop (20), juce::Justification::centred);
+            g.setColour (theme::textDim); g.setFont (theme::regular (13.0f));
+            g.drawFittedText (what, r.removeFromTop (34).toNearestInt(), juce::Justification::centredTop, 2);
+            r.removeFromTop (8);
+        };
+        block ("ORIGINAL APP", juce::String::fromUTF8 ("Jesse Hufstetler  \xc2\xb7  Glow Shrimp Software"),
+               "Serum FM Wavetable Studio (2015) - the FM engine and all its shapes.");
+        block ("THIS VERSION", juce::String::fromUTF8 ("Rafael Olivencia  \xc2\xb7  Soundkiller"),
+               "VST3 rebuild for Serum 2: preview synth, modulation, drag to Serum.");
+
+        g.setColour (theme::textDim.withAlpha (0.7f)); g.setFont (theme::regular (11.0f));
+        g.drawText (juce::String::fromUTF8 ("Fonts: Barlow & Nunito (SIL Open Font License)   \xc2\xb7   click to close"), r.removeFromBottom (14), juce::Justification::centred);
+    }
+    void mouseDown (const juce::MouseEvent&) override { setVisible (false); }
+};
+
+// ============================================================================
 class FmwsEditor::Content : public juce::Component
 {
 public:
@@ -34,6 +85,9 @@ public:
             recipe.setProperty (ids::name, t.isEmpty() ? juce::String ("Untitled") : t, &proc.recipeUndo);
         };
         addAndMakeVisible (nameLabel);
+
+        titleBtn.onClick = [this] { about.setVisible (true); about.toFront (false); };
+        addAndMakeVisible (titleBtn);
 
         auto btn = [this] (juce::TextButton& b, const juce::String& tip, std::function<void()> fn)
         { b.setTooltip (tip); b.onClick = std::move (fn); addAndMakeVisible (b); };
@@ -125,6 +179,8 @@ public:
 
         updateRateKnob();
         select (0);
+        addChildComponent (about); // last, so it sits above everything
+        if (juce::SystemStats::getEnvironmentVariable ("FMWS_SHOW_ABOUT", {}).isNotEmpty()) about.setVisible (true);
     }
 
     std::function<void (bool)> onToggleKeys;
@@ -137,10 +193,6 @@ public:
         g.setGradientFill (juce::ColourGradient (theme::headerHi, 0, 0, theme::header, 0, h.getBottom(), false));
         g.fillRect (h);
         g.setColour (theme::panelEdge); g.drawHorizontalLine (36, 0, (float) getWidth());
-        g.setFont (theme::label (17.0f)); g.setColour (theme::text);
-        g.drawText ("FM WAVETABLE STUDIO", 12, 4, 200, 20, juce::Justification::centredLeft);
-        g.setFont (theme::label (10.5f)); g.setColour (theme::green);
-        g.drawText ("SOUNDKILLER", 12, 21, 200, 12, juce::Justification::centredLeft);
 
         // osc column
         theme::panelBox (g, oscPanel.toFloat());
@@ -161,7 +213,8 @@ public:
     {
         // header
         auto h = juce::Rectangle<int> (0, 0, getWidth(), 36).reduced (8, 6);
-        h.removeFromLeft (170);
+        titleBtn.setBounds (h.removeFromLeft (172).withTrimmedLeft (2));
+        h.removeFromLeft (4);
         menuBtn.setBounds (h.removeFromRight (52)); h.removeFromRight (6);
         dragTile.setBounds (h.removeFromRight (128)); h.removeFromRight (10);
         keysBtn.setBounds (h.removeFromRight (44)); h.removeFromRight (4);
@@ -193,6 +246,7 @@ public:
         tableView.setBounds (body);
 
         layoutStrip();
+        about.setBounds (getLocalBounds());
         keyboard.setBounds (8, baseH, getWidth() - 16, keysH - 8);
         keyboard.setKeyWidth ((float) keyboard.getWidth() / 49.0f);
         keyboard.setLowestVisibleKey (24);
@@ -331,7 +385,12 @@ private:
             stripTitles.add ({ "VOICE", t.toFloat() });
             v.removeFromTop (2);
         }
-        { auto row = v.removeFromTop (kh); for (auto* k : { &wtPos, &level, &pitch }) k->setBounds (row.removeFromLeft (kw + 2)); }
+        {
+            // three larger knobs, centred in the space under the title
+            const int big = juce::jmin ((v.getWidth() - 8) / 3, v.getHeight() - 2);
+            auto row = v.withSizeKeepingCentre (big * 3 + 8, big);
+            for (auto* k : { &wtPos, &level, &pitch }) { k->setBounds (row.removeFromLeft (big)); row.removeFromLeft (4); }
+        }
     }
 
     void oscMenu (int i)
@@ -509,13 +568,7 @@ private:
         if (FmwsProcessor::legacyRecipeFolder().isDirectory())
             m.addItem ("Show old 'Serum Wavetable Recipes'", [] { FmwsProcessor::legacyRecipeFolder().startAsProcess(); });
         m.addSeparator();
-        m.addItem ("About", []
-        {
-            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "FM Wavetable Studio",
-                "Version " JucePlugin_VersionString "\nBy Rafael Olivencia (Soundkiller)\n\n"
-                "Based on Serum FM Wavetable Studio by Jesse Hufstetler (Glow Shrimp Software).\n"
-                "The table engine reproduces the original's output sample for sample.");
-        });
+        m.addItem ("About", [this] { about.setVisible (true); about.toFront (false); });
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&menuBtn));
     }
 
@@ -537,6 +590,8 @@ private:
     ModHost modHost;
 
     juce::Label nameLabel;
+    TitleButton titleBtn;
+    AboutOverlay about;
     juce::TextButton undoBtn { "UNDO" }, redoBtn { "REDO" }, openBtn { "OPEN" }, saveBtn { "SAVE" }, randBtn { "RND" },
                      keysBtn { "KEYS" }, menuBtn { "MENU" };
     juce::TextButton addBtn { "+" }, dupBtn { "DUP" }, delBtn { "DEL" },

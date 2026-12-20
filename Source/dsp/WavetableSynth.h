@@ -4,6 +4,7 @@
 
 #include <juce_audio_basics/juce_audio_basics.h>
 #include "WavetableBank.h"
+#include <juce_dsp/juce_dsp.h>
 
 namespace fmws
 {
@@ -63,9 +64,17 @@ class WavetableSynth
 public:
     static constexpr int kMaxVoices = 16;
 
-    void prepare (double sampleRate)
+    // Runs internally at 2x the host rate and filters back down: the band-limited table copies switch per
+    // octave, and at 2x the highest harmonic kept is always above 20 kHz, so no note loses its top end
+    // and nothing aliases.
+    void prepare (double hostRate, int maxBlock = 2048)
     {
-        sr = sampleRate;
+        hostSr = hostRate;
+        sr = hostRate * 2.0;
+        blockMax = juce::jmax (32, maxBlock);
+        oversampler = std::make_unique<juce::dsp::Oversampling<float>> (1, 1, juce::dsp::Oversampling<float>::filterHalfBandFIREquiripple, true, false);
+        oversampler->initProcessing ((size_t) blockMax);
+        mono.setSize (1, blockMax);
         for (auto& v : voices) { v.env.setSampleRate (sr); v.env2.setSampleRate (sr); v.active = false; }
         positionSmoothed.reset (sr, 0.03);
         wheelSmoothed.reset (sr, 0.02);
@@ -131,6 +140,26 @@ public:
 
     void render (juce::AudioBuffer<float>& out, int start, int num)
     {
+        while (num > 0)
+        {
+            const int n = juce::jmin (num, blockMax);
+            mono.clear (0, 0, n);
+            juce::dsp::AudioBlock<float> hostBlock (mono.getArrayOfWritePointers(), 1, (size_t) n);
+            auto up = oversampler->processSamplesUp (hostBlock); // gives us the 2x buffer
+            up.clear();
+            renderInternal (up.getChannelPointer (0), (int) up.getNumSamples());
+            oversampler->processSamplesDown (hostBlock);
+            for (int ch = 0; ch < juce::jmin (2, out.getNumChannels()); ++ch)
+                out.addFrom (ch, start, mono, 0, 0, n);
+            start += n; num -= n;
+        }
+    }
+
+    int getLatencySamples() const { return oversampler ? (int) std::ceil (oversampler->getLatencyInSamples()) : 0; }
+
+private:
+    void renderInternal (float* L, int num)
+    {
         if (bank == nullptr || bank->levels.empty()) { advanceFreeLfo (num); return; }
         positionSmoothed.setTargetValue (params.position);
         wheelSmoothed.setTargetValue (params.modWheel);
@@ -153,8 +182,6 @@ public:
 
         for (auto& v : voices) if (v.active) { v.env.setParameters (ap); v.env2.setParameters (ap2); ++v.age; }
 
-        float* L = out.getWritePointer (0, start);
-        float* R = out.getNumChannels() > 1 ? out.getWritePointer (1, start) : nullptr;
 
         for (int i = 0; i < num; ++i)
         {
@@ -213,14 +240,11 @@ public:
                     displayEnv2 = e2;
                 }
             }
-            s *= params.gain;
-            L[i] += s;
-            if (R) R[i] += s;
+            L[i] += s * params.gain;
         }
         if (lastVoice == nullptr || ! lastVoice->active) { displayPosition = -1.0f; displayLfo = (float) freePhase; }
     }
 
-private:
     struct Voice
     {
         juce::ADSR env, env2;
@@ -249,7 +273,10 @@ private:
     const WavetableBank* bank = nullptr;
     Voice* lastVoice = nullptr;
     SynthParams params;
-    double sr = 44100, freePhase = 0;
+    double sr = 88200, hostSr = 44100, freePhase = 0;
+    int blockMax = 2048;
+    std::unique_ptr<juce::dsp::Oversampling<float>> oversampler;
+    juce::AudioBuffer<float> mono;
     juce::Random rng { 0x5eed };
     juce::SmoothedValue<float> positionSmoothed { 0.0f }, wheelSmoothed { 0.0f };
 };

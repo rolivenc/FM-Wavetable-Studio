@@ -111,9 +111,10 @@ bool FmwsProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
     return out == juce::AudioChannelSet::stereo() || out == juce::AudioChannelSet::mono();
 }
 
-void FmwsProcessor::prepareToPlay (double sampleRate, int)
+void FmwsProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
-    synth.prepare (sampleRate);
+    synth.prepare (sampleRate, juce::jmax (64, samplesPerBlock));
+    setLatencySamples (synth.getLatencySamples());
     keyboardState.reset();
 }
 

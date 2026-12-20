@@ -146,6 +146,31 @@ int main()
         const double fund = mag (juce::MidiMessage::getMidiNoteInHertz (96)), alias = mag (48000.0 - 13 * juce::MidiMessage::getMidiNoteInHertz (96));
         CHECK (alias < fund * 0.003, "aliasing: fundamental %g alias %g", fund, alias);
         std::printf ("synth: C7 square fundamental %.4f, alias probe %.6f\n", fund, alias);
+
+        // no top-end cutoff: E3 at 44.1 kHz used to lose everything above ~10.5 kHz
+        WavetableSynth s2; s2.prepare (44100); s2.setBank (&bank); s2.setParams (sp);
+        juce::AudioBuffer<float> b2 (2, 44100); b2.clear();
+        s2.noteOn (52, 1.0f); s2.render (b2, 0, 44100);
+        auto mag2 = [&] (double hz) { double re = 0, im = 0; for (int i = 4410; i < 44100; ++i) { const double ph = kTwoPi * hz * i / 44100.0; re += b2.getSample (0, i) * std::cos (ph); im += b2.getSample (0, i) * std::sin (ph); } return std::sqrt (re * re + im * im) / 39690.0; };
+        const double fE = juce::MidiMessage::getMidiNoteInHertz (52);
+        const double h1 = mag2 (fE), h91 = mag2 (91 * fE), h111 = mag2 (111 * fE); // ~15 kHz and ~18.3 kHz
+        CHECK (h91 > h1 / 91 * 0.7 && h111 > h1 / 111 * 0.6, "E3 top end missing: h1 %g h91 %g h111 %g", h1, h91, h111);
+        // every note C2..C6 keeps its harmonics up to ~18 kHz
+        int worstNote = -1; double worstRatio = 1e9;
+        for (int note = 36; note <= 84; ++note)
+        {
+            WavetableSynth s3; s3.prepare (44100); s3.setBank (&bank); s3.setParams (sp);
+            juce::AudioBuffer<float> b3 (2, 11025); b3.clear();
+            s3.noteOn (note, 1.0f); s3.render (b3, 0, 11025);
+            const double f0 = juce::MidiMessage::getMidiNoteInHertz (note);
+            int h = (int) (18000.0 / f0); if (h % 2 == 0) --h; // squares have odd harmonics
+            auto m = [&] (double hz) { double re = 0, im = 0; for (int i = 2205; i < 11025; ++i) { const double ph = kTwoPi * hz * i / 44100.0; re += b3.getSample (0, i) * std::cos (ph); im += b3.getSample (0, i) * std::sin (ph); } return std::sqrt (re * re + im * im) / 8820.0; };
+            const double ratio = (m (h * f0) / m (f0)) * h; // 1.0 = perfect
+            if (ratio < worstRatio) { worstRatio = ratio; worstNote = note; }
+        }
+        CHECK (worstRatio > 0.6, "note %d loses its top end (ratio %g)", worstNote, worstRatio);
+        std::printf ("synth: worst top-end ratio over C2..C6 = %.2f (note %d), 1.0 = perfect\n", worstRatio, worstNote);
+        std::printf ("synth: E3 square h91/h1 = %.4f (ideal %.4f), h111/h1 = %.4f (ideal %.4f)\n", h91 / h1, 1.0 / 91, h111 / h1, 1.0 / 111);
     }
 
     // 10. modulation: ENV 2 and LFO move the table position, mod wheel scales level
