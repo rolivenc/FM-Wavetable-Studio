@@ -84,7 +84,9 @@ public:
     void setParams (const SynthParams& p) noexcept { params = p; }
 
     // UI feedback: modulated position / LFO phase of the most recent voice (-1 = no voice)
-    std::atomic<float> displayPosition { -1.0f }, displayLfo { 0.0f }, displayEnv2 { 0.0f };
+    std::atomic<float> displayPosition { -1.0f }, displayLfo { 0.0f }, displayEnv2 { 0.0f }, displayAmp { 0.0f };
+    // envelope playhead of the most recent voice, in seconds (-1 = no voice / not released)
+    std::atomic<float> displayEnvTime { -1.0f }, displayRelTime { -1.0f };
 
     void noteOn (int note, float velocity)
     {
@@ -136,7 +138,7 @@ public:
             if (v.active && v.note == note && ! v.releasing) release (v);
     }
 
-    void allNotesOff() { for (auto& v : voices) v.active = false; heldNotes.clear(); displayPosition = -1.0f; }
+    void allNotesOff() { for (auto& v : voices) v.active = false; heldNotes.clear(); displayPosition = -1.0f; displayEnvTime = -1.0f; }
 
     void render (juce::AudioBuffer<float>& out, int start, int num)
     {
@@ -226,6 +228,7 @@ private:
                 const float sa = a[idx] + (a[idx + 1] - a[idx]) * fr;
                 const float sb = b[idx] + (b[idx + 1] - b[idx]) * fr;
                 const float env = v.env.getNextSample();
+                ++v.samplesOn; if (v.releasing) ++v.samplesRel;
                 const float levelMod = juce::jlimit (0.0f, 2.0f, 1.0f + modFor (dstLevel));
                 s += (sa + (sb - sa) * ff) * env * levelMod * (0.35f + 0.65f * v.velocity);
 
@@ -238,11 +241,14 @@ private:
                     displayPosition = v.active ? pos01 : -1.0f;
                     displayLfo = (float) v.lfoPhase;
                     displayEnv2 = e2;
+                    displayAmp = env;
+                    displayEnvTime = v.active ? (float) (v.samplesOn / sr) : -1.0f;
+                    displayRelTime = v.active && v.releasing ? (float) (v.samplesRel / sr) : -1.0f;
                 }
             }
             L[i] += s * params.gain;
         }
-        if (lastVoice == nullptr || ! lastVoice->active) { displayPosition = -1.0f; displayLfo = (float) freePhase; }
+        if (lastVoice == nullptr || ! lastVoice->active) { displayPosition = -1.0f; displayLfo = (float) freePhase; displayEnvTime = -1.0f; displayRelTime = -1.0f; }
     }
 
     struct Voice
@@ -250,6 +256,7 @@ private:
         juce::ADSR env, env2;
         double phase = 0, freq = 440, targetFreq = 440, lfoPhase = 0;
         float sh = 0;
+        int64_t samplesOn = 0, samplesRel = 0;
         int note = -1; float velocity = 1; bool active = false, releasing = false; uint32_t age = 0;
     };
 
@@ -259,7 +266,7 @@ private:
 
     void startVoice (Voice& v)
     {
-        v.phase = 0; v.active = true; v.releasing = false; v.age = 0;
+        v.phase = 0; v.active = true; v.releasing = false; v.age = 0; v.samplesOn = 0; v.samplesRel = 0;
         v.lfoPhase = params.lfoRetrig ? 0.0 : freePhase;
         v.sh = rng.nextFloat() * 2.0f - 1.0f;
         v.env.setParameters ({ params.attack, params.decay, params.sustain, params.release });

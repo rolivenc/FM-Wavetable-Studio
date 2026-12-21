@@ -121,6 +121,32 @@ int main()
                && back[0].harmonic == 2 && back[0].fmEnd == 200 && ! back[0].linkFm && back[0].phaseInvert, "old-format file not read");
     }
 
+    // 7b. Soundkiller shapes survive a recipe save/load (stored by name; old app sees a sine)
+    {
+        Recipe r (2);
+        r[0].shape = (uint8_t) (kNumLegacyShapes + sk::VowelA); r[0].power = 2; r[0].outStart = r[0].outEnd = 200;
+        r[1].shape = (uint8_t) (kNumShapes - 1);                r[1].power = 0;
+        auto xml = recipeToLegacyXml (r, "SK");
+        Recipe back; juce::String name;
+        auto re = juce::XmlDocument::parse (xml->toString());
+        CHECK (re && legacyXmlToRecipe (*re, back, name) && back.size() == 2
+               && back[0].shape == r[0].shape && back[0].power == 2 && back[1].shape == r[1].shape, "SK shape xml round trip");
+        CHECK (r[0].legacyWaveshape() == 2, "SK shape fallback for the old app should be sine (/100 kept)");
+    }
+
+    // 7c. the shape menu lists every shape exactly once
+    {
+        std::vector<int> seen ((size_t) kNumShapes, 0);
+        for (auto& grp : shapeLibrary())
+            for (auto* n : grp.names)
+            {
+                bool found = false;
+                for (int k = 0; k < kNumShapes; ++k) if (std::string (n) == shapeName (k)) { ++seen[(size_t) k]; found = true; }
+                CHECK (found, "menu lists unknown shape '%s'", n);
+            }
+        for (int k = 0; k < kNumShapes; ++k) CHECK (seen[(size_t) k] == 1, "shape '%s' listed %d times", shapeName (k), seen[(size_t) k]);
+    }
+
     // 8. abort works
     {
         Recipe r (8); for (auto& o : r) { o.outStart = o.outEnd = 100; o.fmStart = 50; }

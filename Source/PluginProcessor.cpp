@@ -256,7 +256,10 @@ bool FmwsProcessor::saveRecipeFile (const juce::File& f)
 {
     auto xml = recipeToLegacyXml (treeToRecipe (recipeTree()), recipeName());
     f.getParentDirectory().createDirectory();
-    return xml->writeTo (f);
+    if (! xml->writeTo (f)) return false;
+    apvts.state.setProperty ("recipeFile", f.getFullPathName(), nullptr);
+    ++libraryVersion;
+    return true;
 }
 
 bool FmwsProcessor::loadRecipeFile (const juce::File& f)
@@ -265,13 +268,14 @@ bool FmwsProcessor::loadRecipeFile (const juce::File& f)
     Recipe rec; juce::String name;
     if (xml == nullptr || ! legacyXmlToRecipe (*xml, rec, name)) return false;
     loadRecipe (rec, name.isNotEmpty() ? name : f.getFileNameWithoutExtension());
+    apvts.state.setProperty ("recipeFile", f.getFullPathName(), nullptr);
     return true;
 }
 
 juce::File FmwsProcessor::userFolder()
 {
     return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
-               .getChildFile ("Soundkiller").getChildFile ("FM Wavetable Studio");
+               .getChildFile ("SoundKiller").getChildFile ("FM WT Studio");
 }
 
 juce::File FmwsProcessor::exportWavetable (juce::File target)

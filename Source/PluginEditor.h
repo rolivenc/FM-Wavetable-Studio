@@ -3,6 +3,7 @@
 #include "PluginProcessor.h"
 #include "ui/LookAndFeel.h"
 #include "ui/OscEditor.h"
+#include "ui/RecipeBrowser.h"
 
 class FmwsEditor : public juce::AudioProcessorEditor,
                    public juce::DragAndDropContainer,
@@ -19,6 +20,10 @@ public:
     static constexpr int baseW = 760, baseH = 432, keysH = 54;
     void setKeysVisible (bool);
 
+    // dim the UI and light up what can be modulated while a mod source is dragged
+    void dragOperationStarted (const juce::DragAndDropTarget::SourceDetails&) override;
+    void dragOperationEnded (const juce::DragAndDropTarget::SourceDetails&) override;
+
 private:
     class Content;
     void timerCallback() override;
@@ -27,7 +32,7 @@ private:
     FmwsProcessor& proc;
     fmws::FmwsLookAndFeel lnf;
     std::unique_ptr<Content> content;
-    juce::TooltipWindow tooltips { this, 700 };
+    juce::TooltipWindow tooltips { this, 2500 }; // hints appear after hovering ~2.5 s
     bool keysVisible = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FmwsEditor)

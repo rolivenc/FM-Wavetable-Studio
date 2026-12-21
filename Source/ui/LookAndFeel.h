@@ -64,11 +64,11 @@ public:
         setColour (juce::MidiKeyboardComponent::textLabelColourId, stripText);
     }
 
-    juce::Font getComboBoxFont (juce::ComboBox&) override             { return theme::regular (13.5f); }
+    juce::Font getComboBoxFont (juce::ComboBox&) override             { return theme::medium (13.5f); }
     juce::Font getPopupMenuFont() override                             { return theme::regular (14.0f); }
     juce::Font getTextButtonFont (juce::TextButton&, int h) override   { return theme::label (juce::jmin (13.0f, h * 0.62f)); }
     juce::Font getLabelFont (juce::Label&) override                    { return theme::regular (13.0f); }
-    juce::Font getSliderPopupFont (juce::Slider&) override             { return theme::value (12.0f); }
+    juce::Font getSliderPopupFont (juce::Slider&) override             { return theme::thin (13.0f); }
     int getSliderPopupPlacement (juce::Slider&) override               { return juce::BubbleComponent::above; }
 
     void drawComboBox (juce::Graphics& g, int w, int h, bool, int, int, int, int, juce::ComboBox& box) override
@@ -101,12 +101,6 @@ public:
         g.setColour (c); g.fillPath (p);
         g.setColour (theme::panelEdge.withAlpha (onStrip ? 0.6f : 1.0f));
         g.strokePath (p, juce::PathStrokeType (1.0f));
-        if (b.getToggleState())
-        {
-            auto lit = b.getProperties().getWithDefault ("lit", (int) theme::wave.getARGB());
-            g.setColour (juce::Colour ((juce::uint32) (int) lit).withAlpha (0.9f));
-            g.fillRect (r.getX() + 3, r.getBottom() - 2.0f, r.getWidth() - 6, 1.5f);
-        }
     }
 
     void drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, bool) override
@@ -167,9 +161,31 @@ public:
     juce::Label* createSliderTextBox (juce::Slider& s) override
     {
         auto* l = LookAndFeel_V4::createSliderTextBox (s);
-        l->setFont (theme::value (12.0f));
+        l->setFont (theme::thin (13.0f));
         l->setColour (juce::Label::outlineColourId, juce::Colours::transparentBlack);
         return l;
+    }
+
+    juce::Rectangle<int> getTooltipBounds (const juce::String& tip, juce::Point<int> pos, juce::Rectangle<int> parent) override
+    {
+        juce::TextLayout tl; tl.createLayout (tipText (tip), 260.0f);
+        const int w = (int) tl.getWidth() + 16, h = (int) tl.getHeight() + 10;
+        return juce::Rectangle<int> (pos.x > parent.getCentreX() ? pos.x - (w + 12) : pos.x + 18,
+                                     pos.y > parent.getCentreY() ? pos.y - (h + 6) : pos.y + 10, w, h).constrainedWithin (parent);
+    }
+    void drawTooltip (juce::Graphics& g, const juce::String& text, int w, int h) override
+    {
+        auto r = juce::Rectangle<float> (0, 0, (float) w, (float) h);
+        g.setColour (juce::Colour (0xf21a2024)); g.fillRoundedRectangle (r, 3.0f);
+        g.setColour (theme::panelEdge); g.drawRoundedRectangle (r.reduced (0.5f), 3.0f, 1.0f);
+        juce::TextLayout tl; tl.createLayout (tipText (text), (float) w - 16.0f);
+        tl.draw (g, r.reduced (8.0f, 5.0f));
+    }
+    static juce::AttributedString tipText (const juce::String& t)
+    {
+        juce::AttributedString s; s.setJustification (juce::Justification::centredLeft);
+        s.append (t, theme::thin (14.0f), theme::text.withAlpha (0.92f));
+        return s;
     }
 
     void drawBubble (juce::Graphics& g, juce::BubbleComponent&, const juce::Point<float>&, const juce::Rectangle<float>& body) override

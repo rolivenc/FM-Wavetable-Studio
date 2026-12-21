@@ -42,7 +42,7 @@ inline juce::Colour modColour (int src)
 
 struct Fonts
 {
-    juce::Typeface::Ptr bold, regular, value;
+    juce::Typeface::Ptr bold, regular, value, thin, medium;
     static Fonts& get()
     {
         static Fonts f;
@@ -54,12 +54,18 @@ private:
         bold    = juce::Typeface::createSystemTypefaceFor (BinaryData::BarlowSemiCondensedBold_ttf, BinaryData::BarlowSemiCondensedBold_ttfSize);
         regular = juce::Typeface::createSystemTypefaceFor (BinaryData::BarlowSemiCondensed_ttf, BinaryData::BarlowSemiCondensed_ttfSize);
         value   = juce::Typeface::createSystemTypefaceFor (BinaryData::NunitoRegular_ttf, BinaryData::NunitoRegular_ttfSize);
+        thin    = juce::Typeface::createSystemTypefaceFor (BinaryData::BarlowSemiCondensedLight_ttf, BinaryData::BarlowSemiCondensedLight_ttfSize);
+        medium  = juce::Typeface::createSystemTypefaceFor (BinaryData::BarlowSemiCondensedMedium_ttf, BinaryData::BarlowSemiCondensedMedium_ttfSize);
     }
 };
 
 inline juce::Font label (float size)   { return juce::Font (juce::FontOptions (Fonts::get().bold).withHeight (size)); }
 inline juce::Font regular (float size) { return juce::Font (juce::FontOptions (Fonts::get().regular).withHeight (size)); }
 inline juce::Font value (float size)   { return juce::Font (juce::FontOptions (Fonts::get().value).withHeight (size)); }
+// secondary text: hints, readouts, small captions
+inline juce::Font thin (float size)    { return juce::Font (juce::FontOptions (Fonts::get().thin).withHeight (size)); }
+inline juce::Font medium (float size)  { return juce::Font (juce::FontOptions (Fonts::get().medium).withHeight (size)); }
+inline const juce::Colour teal { 0xff3fd6c8 };
 
 inline void panelBox (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c = panel, float radius = 4.0f)
 {

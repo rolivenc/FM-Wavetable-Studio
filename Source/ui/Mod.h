@@ -62,7 +62,7 @@ public:
                 g.drawText (modSourceName (r->source), 26, r->y, 70, 22, juce::Justification::centredLeft);
             }
         }
-        g.setColour (theme::textDim.withAlpha (0.7f)); g.setFont (theme::regular (11.0f));
+        g.setColour (theme::textDim.withAlpha (0.8f)); g.setFont (theme::thin (12.5f));
         g.drawText ("Type and press Enter", 10, getHeight() - 18, getWidth() - 20, 14, juce::Justification::centredLeft);
     }
 
@@ -189,13 +189,13 @@ public:
         const auto c = theme::modColour (source);
         g.setColour (theme::stripText.withAlpha (hover ? 1.0f : 0.88f));
         g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
-        auto ic = r.removeFromLeft (r.getHeight()).reduced (r.getHeight() * 0.26f);
+        // thin drag cross at the left, text centred in the pill
+        auto ic = r.withWidth (r.getHeight()).reduced (r.getHeight() * 0.3f).translated (2.0f, 0.0f);
         g.setColour (c);
-        g.drawLine (ic.getX(), ic.getCentreY(), ic.getRight(), ic.getCentreY(), 1.6f);
-        g.drawLine (ic.getCentreX(), ic.getY(), ic.getCentreX(), ic.getBottom(), 1.6f);
-        g.fillEllipse (ic.getCentreX() - 2.2f, ic.getCentreY() - 2.2f, 4.4f, 4.4f);
-        g.setFont (theme::label (12.0f));
-        g.drawText (name, r.withTrimmedRight (4), juce::Justification::centredLeft);
+        g.drawLine (ic.getX(), ic.getCentreY(), ic.getRight(), ic.getCentreY(), 1.0f);
+        g.drawLine (ic.getCentreX(), ic.getY(), ic.getCentreX(), ic.getBottom(), 1.0f);
+        g.setFont (theme::label (11.5f));
+        g.drawText (name, r.withTrimmedLeft (ic.getRight() - r.getX()).withTrimmedRight (ic.getWidth() * 0.6f), juce::Justification::centred);
     }
     void mouseEnter (const juce::MouseEvent&) override { hover = true; repaint(); }
     void mouseExit (const juce::MouseEvent&) override { hover = false; repaint(); }
@@ -415,34 +415,52 @@ public:
 class EnvView : public juce::Component
 {
 public:
-    std::function<std::array<float, 4>()> getAdsr;
-    std::function<float()> getLevel;
+    std::function<std::array<float, 4>()> getAdsr;                 // attack s, decay s, sustain 0..1, release s
+    std::function<std::array<float, 3>()> getPlayhead;             // seconds since note-on (-1 = idle), seconds since release (-1 = held), level
     juce::Colour colour = theme::modColour (srcEnv2);
+
     void paint (juce::Graphics& g) override
     {
         auto r = getLocalBounds().toFloat();
         g.setColour (theme::stripText.withAlpha (0.92f)); g.fillRoundedRectangle (r, 3.0f);
         if (! getAdsr) return;
-        auto a = r.reduced (5, 6);
-        auto adsr = getAdsr();
-        auto squash = [] (float t) { return std::sqrt (juce::jmax (0.0f, t)); };
-        const float wa = squash (adsr[0]) + 0.05f, wd = squash (adsr[1]) + 0.05f, ws = 0.6f, wr = squash (adsr[3]) + 0.05f;
-        const float sx = a.getWidth() / (wa + wd + ws + wr), s = adsr[2];
+        const auto a = r.reduced (5, 6);
+        const auto adsr = getAdsr();
+        const auto geo = layout (a, adsr);
         juce::Path p;
-        float x = a.getX();
-        p.startNewSubPath (x, a.getBottom());
-        x += wa * sx; p.lineTo (x, a.getY());
-        x += wd * sx; p.quadraticTo (x - wd * sx * 0.8f, a.getBottom() - s * a.getHeight(), x, a.getBottom() - s * a.getHeight());
-        x += ws * sx; p.lineTo (x, a.getBottom() - s * a.getHeight());
-        x += wr * sx; p.quadraticTo (x - wr * sx * 0.8f, a.getBottom(), x, a.getBottom());
+        p.startNewSubPath (geo.x0, a.getBottom());
+        p.lineTo (geo.xA, a.getY());
+        p.lineTo (geo.xD, geo.ySus);
+        p.lineTo (geo.xS, geo.ySus);
+        p.lineTo (geo.xR, a.getBottom());
         g.setColour (colour.withAlpha (0.18f));
-        juce::Path f (p); f.lineTo (a.getX(), a.getBottom()); f.closeSubPath(); g.fillPath (f);
+        juce::Path f (p); f.lineTo (geo.x0, a.getBottom()); f.closeSubPath(); g.fillPath (f);
         g.setColour (colour.withAlpha (0.9f)); g.strokePath (p, juce::PathStrokeType (1.4f));
-        if (getLevel)
-        {
-            const float lv = getLevel();
-            if (lv > 0.001f) { g.setColour (juce::Colours::white.withAlpha (0.8f)); g.fillRect (a.getRight() + 1.5f, a.getBottom() - lv * a.getHeight(), 2.0f, lv * a.getHeight()); }
-        }
+
+        if (! getPlayhead) return;
+        const auto ph = getPlayhead();
+        if (ph[0] < 0) return;
+        const float t = ph[0], tr = ph[1], lvl = juce::jlimit (0.0f, 1.0f, ph[2]);
+        float x;
+        if (tr >= 0)                    x = geo.xS + (geo.xR - geo.xS) * juce::jlimit (0.0f, 1.0f, tr / juce::jmax (0.001f, adsr[3]));
+        else if (t < adsr[0])           x = geo.x0 + (geo.xA - geo.x0) * t / juce::jmax (0.001f, adsr[0]);
+        else if (t < adsr[0] + adsr[1]) x = geo.xA + (geo.xD - geo.xA) * (t - adsr[0]) / juce::jmax (0.001f, adsr[1]);
+        else                            x = geo.xD + (geo.xS - geo.xD) * 0.5f; // holding at sustain
+        g.setColour (juce::Colours::white);
+        g.fillEllipse (juce::Rectangle<float> (5, 5).withCentre ({ x, a.getBottom() - lvl * a.getHeight() }));
+    }
+
+private:
+    struct Geo { float x0, xA, xD, xS, xR, ySus; };
+    static Geo layout (juce::Rectangle<float> a, const std::array<float, 4>& adsr)
+    {
+        auto w = [] (float sec) { return std::sqrt (juce::jmax (0.0f, sec)) + 0.05f; }; // squash long times so short ones stay visible
+        const float wa = w (adsr[0]), wd = w (adsr[1]), ws = 0.6f, wr = w (adsr[3]);
+        const float sx = a.getWidth() / (wa + wd + ws + wr);
+        Geo g;
+        g.x0 = a.getX(); g.xA = g.x0 + wa * sx; g.xD = g.xA + wd * sx; g.xS = g.xD + ws * sx; g.xR = g.xS + wr * sx;
+        g.ySus = a.getBottom() - adsr[2] * a.getHeight();
+        return g;
     }
 };
 

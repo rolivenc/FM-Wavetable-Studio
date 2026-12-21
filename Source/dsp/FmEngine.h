@@ -11,12 +11,14 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include "ShapesSK.h"
 
 namespace fmws
 {
 constexpr int kFrameSize   = 2048;
 constexpr int kNumFrames   = 256;
-constexpr int kNumShapes   = 36;   // 0..35 (35 was hidden in the original's menu)
+constexpr int kNumLegacyShapes = 36;                           // 0..35: the original app's shapes (35 was hidden in its menu)
+constexpr int kNumShapes   = kNumLegacyShapes + sk::numShapes;  // 36+: Soundkiller shapes (ShapesSK.h)
 constexpr int kNumPowers   = 5;    // 1, /10, /100, /1,000, /10,000
 constexpr int kNumCurves   = 10;
 constexpr int kMaxOscs     = 64;
@@ -40,8 +42,9 @@ struct Osc
     bool    phaseInvert  = false;
     bool    mute         = false; // new: bypass without deleting
 
-    // Original files stored shape+power in one byte: shape*5 + power
-    uint8_t legacyWaveshape() const { return (uint8_t) (shape * 5 + power); }
+    // Original files stored shape+power in one byte: shape*5 + power (only the original 36 shapes fit)
+    bool isLegacyShape() const { return shape < kNumLegacyShapes; }
+    uint8_t legacyWaveshape() const { return (uint8_t) ((isLegacyShape() ? shape : 0) * 5 + power); }
     void setLegacyWaveshape (int b) { shape = (uint8_t) (b / 5); power = (uint8_t) (b % 5); }
 };
 
@@ -49,14 +52,34 @@ using Recipe = std::vector<Osc>;
 
 inline const char* shapeName (int s)
 {
-    static const char* names[kNumShapes] = {
+    static const char* names[kNumLegacyShapes] = {
         "Sine", "Triangle", "Square", "Saw", "Phat Sub", "Vintage Saw 1", "Vintage Saw 2",
-        "Vintage Square", "Sin^2", "Sin^3", "Pulse", "Octaved Sine", "Octaved Square",
+        "Vintage Square", "Sin^2", "Sin^3", "Pulse 5", "Octaved Sine", "Octaved Square",
         "Octaved Saw", "Octaved Pulse", "Sin^(1/2)", "Sin^(1/3)", "LoFi Sin", "LoFi Saw",
         "Octaved Triangle", "Blip", "LoFi Blip", "LoFi Sin 2", "LoFi Sin 3", "LoFi Tri 1",
         "LoFi Tri 2", "LoFi Tri 3", "Tri^2", "Tri^3", "Tri^(1/2)", "Tri^(1/3)",
         "pos Tri^2", "pos Tri^3", "pos Tri^(1/2)", "pos Tri^(1/3)", "Curve Saw" };
-    return (s >= 0 && s < kNumShapes) ? names[s] : "Unused";
+    if (s >= kNumLegacyShapes && s < kNumShapes) return sk::name (s - kNumLegacyShapes);
+    return (s >= 0 && s < kNumLegacyShapes) ? names[s] : "Unused";
+}
+
+// The order shapes appear in the menu and in prev/next. Original and Soundkiller shapes are mixed by
+// family, starting the way Serum 2's basic shapes do (Saw, Sine, Triangle, Saw Square, Square, pulses).
+struct ShapeGroup { const char* title; std::vector<const char*> names; };
+inline const std::vector<ShapeGroup>& shapeLibrary()
+{
+    static const std::vector<ShapeGroup> lib = {
+        { "Basic",            { "Saw", "Sine", "Triangle", "Saw Square", "Square", "Pulse 25", "Pulse 12", "Pulse 5", "Soft Square", "Trapezoid" } },
+        { "Round & Sub",      { "Phat Sub", "Half Sine", "Rect Sine", "Shark Fin", "Exp Ramp", "Curve Saw" } },
+        { "Vintage",          { "Vintage Saw 1", "Vintage Saw 2", "Vintage Square" } },
+        { "Shaped Sine",      { "Sin^2", "Sin^3", "Sin^(1/2)", "Sin^(1/3)" } },
+        { "Shaped Triangle",  { "Tri^2", "Tri^3", "Tri^(1/2)", "Tri^(1/3)", "pos Tri^2", "pos Tri^3", "pos Tri^(1/2)", "pos Tri^(1/3)" } },
+        { "Octaves & Organ",  { "Octaved Sine", "Octaved Triangle", "Octaved Saw", "Octaved Square", "Octaved Pulse", "Organ" } },
+        { "Fold & Sync",      { "Fold Soft", "Fold Hard", "Sync Sine 1.5", "Sync Saw 1.5", "Sync Saw 2.5" } },
+        { "Vocal",            { "Vowel A", "Vowel E", "Vowel O", "Vowel U" } },
+        { "LoFi",             { "LoFi Sin", "LoFi Sin 2", "LoFi Sin 3", "LoFi Saw", "LoFi Tri 1", "LoFi Tri 2", "LoFi Tri 3" } },
+        { "Spikes & Noise",   { "Blip", "LoFi Blip", "Harm Noise" } } };
+    return lib;
 }
 
 inline const char* powerName (int p)
@@ -139,7 +162,9 @@ inline double shapeRaw (int type, double x)
             r = r * b - b;
             break;
         }
-        default: r = 0; break;
+        default:
+            r = (type >= kNumLegacyShapes && type < kNumShapes) ? sk::value (type - kNumLegacyShapes, x) : 0.0;
+            break;
     }
     return r;
 }

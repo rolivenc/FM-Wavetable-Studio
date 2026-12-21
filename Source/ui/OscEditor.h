@@ -43,7 +43,7 @@ public:
             if (i == 0) p.startNewSubPath (px, py); else p.lineTo (px, py);
         }
         g.setColour (colour); g.strokePath (p, juce::PathStrokeType (1.5f));
-        g.setColour (theme::text.withAlpha (0.85f)); g.setFont (theme::regular (12.0f));
+        g.setColour (theme::text.withAlpha (0.75f)); g.setFont (theme::thin (13.0f));
         g.drawText (curveName (c), r.reduced (6, 0), juce::Justification::centredRight);
     }
 
@@ -94,20 +94,14 @@ public:
 
         // ---- shape, grouped, with prev / next ----
         addAndMakeVisible (shapeBox);
-        const juce::StringArray cats[] = {
-            { "Sine", "Triangle", "Square", "Saw", "Phat Sub", "Pulse" },
-            { "Vintage Saw 1", "Vintage Saw 2", "Vintage Square", "Blip", "Curve Saw" },
-            { "Sin^2", "Sin^3", "Sin^(1/2)", "Sin^(1/3)", "Tri^2", "Tri^3", "Tri^(1/2)", "Tri^(1/3)", "pos Tri^2", "pos Tri^3", "pos Tri^(1/2)", "pos Tri^(1/3)" },
-            { "Octaved Sine", "Octaved Triangle", "Octaved Square", "Octaved Saw", "Octaved Pulse" },
-            { "LoFi Sin", "LoFi Sin 2", "LoFi Sin 3", "LoFi Saw", "LoFi Tri 1", "LoFi Tri 2", "LoFi Tri 3", "LoFi Blip" } };
-        const char* heads[] = { "Basic", "Vintage", "Powers", "Octaved", "LoFi" };
-        for (int c = 0; c < 5; ++c)
+        for (auto& grp : shapeLibrary())
         {
-            shapeBox.addSectionHeading (heads[c]);
-            for (auto& n : cats[c])
+            shapeBox.addSectionHeading (grp.title);
+            for (auto* n : grp.names)
                 for (int s = 0; s < kNumShapes; ++s)
-                    if (n == shapeName (s)) { shapeBox.addItem (n, s + 1); shapeOrder.add (s); }
+                    if (juce::String (n) == shapeName (s)) { shapeBox.addItem (n, s + 1); shapeOrder.add (s); }
         }
+        jassert (shapeOrder.size() == kNumShapes); // every shape listed exactly once
         shapeBox.onChange = [this] { set (ids::shape, shapeBox.getSelectedId() - 1, "Shape"); };
         shapeBox.setTooltip ("Waveshape");
         for (auto* b : { &prevShape, &nextShape }) { addAndMakeVisible (b); b->setTooltip ("Previous / next shape"); }
@@ -165,24 +159,32 @@ public:
     void paint (juce::Graphics& g) override
     {
         theme::panelBox (g, getLocalBounds().toFloat());
-        g.setFont (theme::label (11.5f)); g.setColour (theme::textDim);
-        g.drawText ("OSC " + juce::String (index + 1) + "  SHAPE", shapeRowLabel, juce::Justification::centredLeft);
-        g.drawText ("LEVEL", levelRowLabel, juce::Justification::centredLeft);
+        g.setFont (theme::label (12.0f)); g.setColour (theme::text.withAlpha (0.85f));
+        g.drawText ("OSC " + juce::String (index + 1), shapeRowLabel, juce::Justification::centredLeft);
+        g.setFont (theme::thin (12.5f)); g.setColour (theme::textDim.brighter (0.15f));
+        g.drawText ("shape", shapeRowLabel.withTrimmedLeft (40), juce::Justification::centredLeft);
+        g.drawText ("level", levelRowLabel, juce::Justification::centredLeft);
         for (auto* f : { &fm, &out })
         {
             auto box = f->area.toFloat();
             g.setColour (theme::inset.withAlpha (0.6f)); g.fillRoundedRectangle (box, 3.0f);
             g.setColour (f->colour); g.setFont (theme::label (12.0f));
             g.drawText (f->title, box.reduced (7, 3).removeFromTop (17), juce::Justification::centredLeft);
-            g.setFont (theme::label (10.5f)); g.setColour (theme::textDim);
             auto pct = [] (double v) { return juce::String (juce::roundToInt (v / 2.55)) + "%"; };
-            g.drawText ("START " + pct (f->start.getValue()), f->start.getBounds().withY (f->start.getBottom()).withHeight (11).expanded (10, 0), juce::Justification::centred);
-            g.drawText ("END "   + pct (f->end.getValue()),   f->end.getBounds().withY (f->end.getBottom()).withHeight (11).expanded (10, 0), juce::Justification::centred);
+            auto cap = [&] (TypeKnob& k, const juce::String& name)
+            {
+                auto r = k.getBounds().withY (k.getBottom()).withHeight (12).expanded (14, 0);
+                juce::AttributedString a; a.setJustification (juce::Justification::centred);
+                a.append (name + " ", theme::label (11.0f), theme::text.withAlpha (0.8f));
+                a.append (pct (k.getValue()), theme::thin (12.0f), theme::textDim.brighter (0.2f));
+                a.draw (g, r.toFloat());
+            };
+            cap (f->start, "START"); cap (f->end, "END");
         }
         if (node().isValid() && index == recipe.getNumChildren() - 1)
         {
-            g.setColour (theme::textDim.withAlpha (0.8f)); g.setFont (theme::regular (11.0f));
-            g.drawText ("(last osc)", fm.area.reduced (7, 3).removeFromTop (17).withTrimmedRight (44), juce::Justification::centredRight);
+            g.setColour (theme::textDim.withAlpha (0.8f)); g.setFont (theme::thin (12.0f));
+            g.drawText ("last osc", fm.area.reduced (7, 3).removeFromTop (17).withTrimmedRight (44), juce::Justification::centredRight);
         }
     }
 

@@ -63,6 +63,8 @@ public:
 
     bool saveRecipeFile (const juce::File&);
     bool loadRecipeFile (const juce::File&);
+    juce::File currentRecipeFile() const { return juce::File (apvts.state.getProperty ("recipeFile").toString()); }
+    std::atomic<int> libraryVersion { 0 }; // bumps when a recipe is saved, so the browser rescans
     juce::File exportWavetable (juce::File target = {}); // empty target -> auto-named file in the Wavetables folder
 
     fmws::ExportOptions exportOptions;
@@ -70,6 +72,7 @@ public:
     static juce::File userFolder();
     static juce::File wavetableFolder()  { return userFolder().getChildFile ("Wavetables"); }
     static juce::File recipeFolder()     { return userFolder().getChildFile ("Recipes"); }
+    static juce::File favoritesFile()    { return userFolder().getChildFile ("favorites.txt"); }
     static juce::File legacyRecipeFolder() { return juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile ("Serum Wavetable Recipes"); }
 
 private:

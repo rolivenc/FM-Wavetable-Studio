@@ -36,6 +36,8 @@ juce_add_plugin (FMWavetableStudio
 juce_add_binary_data (FMWSAssets SOURCES
     assets/fonts/BarlowSemiCondensed.ttf
     assets/fonts/BarlowSemiCondensedBold.ttf
+    assets/fonts/BarlowSemiCondensedLight.ttf
+    assets/fonts/BarlowSemiCondensedMedium.ttf
     assets/fonts/Nunito-Regular.ttf)
 set_target_properties (FMWSAssets PROPERTIES POSITION_INDEPENDENT_CODE ON)
 

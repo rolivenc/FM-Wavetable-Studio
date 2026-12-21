@@ -17,6 +17,53 @@ public:
     }
 };
 
+// Compact undo/redo button: a curved arrow instead of a word
+class ArrowIconButton : public juce::TextButton
+{
+public:
+    explicit ArrowIconButton (bool redoDir) : juce::TextButton (redoDir ? "REDO" : "UNDO"), redo (redoDir) {}
+    void paintButton (juce::Graphics& g, bool over, bool down) override
+    {
+        getLookAndFeel().drawButtonBackground (g, *this, findColour (juce::TextButton::buttonColourId), over, down);
+        auto r = getLocalBounds().toFloat().withSizeKeepingCentre (12.0f, 10.0f);
+        juce::Path p;
+        const float cx = r.getCentreX(), cy = r.getBottom() - 1.0f, rad = 5.0f;
+        p.addCentredArc (cx, cy, rad, rad, 0.0f, -juce::MathConstants<float>::halfPi * 1.1f, juce::MathConstants<float>::halfPi * 1.1f, true);
+        if (redo) p.applyTransform (juce::AffineTransform::scale (-1.0f, 1.0f, cx, cy));
+        g.setColour (theme::text.withAlpha (isEnabled() ? 1.0f : 0.3f));
+        g.strokePath (p, juce::PathStrokeType (1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        // arrow head at the start of the arc
+        const float hx = redo ? cx + rad * 1.1f - 0.5f : cx - rad * 1.1f + 0.5f, hy = cy - 0.5f;
+        juce::Path head;
+        const float d = redo ? -1.0f : 1.0f;
+        head.addTriangle (hx - 3.2f, hy - 2.5f, hx + 3.2f, hy - 2.5f, hx, hy + 1.8f);
+        juce::ignoreUnused (d);
+        g.fillPath (head);
+    }
+private:
+    bool redo;
+};
+
+// Recipe name in the header: click to open the browser
+class RecipeNameButton : public juce::Button
+{
+public:
+    juce::String text;
+    RecipeNameButton() : juce::Button ("recipe") { setTooltip ("Browse recipes"); }
+    void paintButton (juce::Graphics& g, bool over, bool down) override
+    {
+        auto r = getLocalBounds().toFloat().reduced (0.5f);
+        g.setColour (down ? theme::inset.brighter (0.1f) : over ? theme::inset.brighter (0.05f) : theme::inset);
+        g.fillRoundedRectangle (r, 3.0f);
+        g.setColour (theme::panelEdge); g.drawRoundedRectangle (r, 3.0f, 1.0f);
+        g.setColour (theme::text); g.setFont (theme::label (14.0f));
+        g.drawFittedText (text, getLocalBounds().withTrimmedLeft (8).withTrimmedRight (22), juce::Justification::centred, 1, 0.9f);
+        // little "list" glyph on the right
+        g.setColour (theme::textDim);
+        for (int i = 0; i < 3; ++i) g.fillRect (r.getRight() - 16.0f, r.getCentreY() - 4.0f + i * 4.0f, 9.0f, 1.2f);
+    }
+};
+
 class AboutOverlay : public juce::Component
 {
 public:
@@ -71,20 +118,12 @@ public:
         modHost.beginGesture = [this] { proc.recipeUndo.beginNewTransaction ("Mod amount"); };
 
         // ---- header ----
-        nameLabel.setText (proc.recipeName(), juce::dontSendNotification);
-        nameLabel.setEditable (false, true, false);
-        nameLabel.setFont (theme::label (14.0f));
-        nameLabel.setJustificationType (juce::Justification::centred);
-        nameLabel.setColour (juce::Label::backgroundColourId, theme::inset);
-        nameLabel.setColour (juce::Label::outlineColourId, theme::panelEdge);
-        nameLabel.setTooltip ("Double-click to rename. The name is used for the exported wavetable.");
-        nameLabel.onTextChange = [this]
-        {
-            proc.recipeUndo.beginNewTransaction ("Rename");
-            const auto t = nameLabel.getText().trim();
-            recipe.setProperty (ids::name, t.isEmpty() ? juce::String ("Untitled") : t, &proc.recipeUndo);
-        };
-        addAndMakeVisible (nameLabel);
+        nameBtn.text = proc.recipeName();
+        nameBtn.onClick = [this] { browser.isVisible() ? browser.close() : browser.open(); };
+        addAndMakeVisible (nameBtn);
+        for (auto* b : { &prevRecipe, &nextRecipe }) { b->setTooltip ("Previous / next recipe"); addAndMakeVisible (b); }
+        prevRecipe.onClick = [this] { browser.step (-1); select (0); };
+        nextRecipe.onClick = [this] { browser.step (1); select (0); };
 
         titleBtn.onClick = [this] { about.setVisible (true); about.toFront (false); };
         addAndMakeVisible (titleBtn);
@@ -93,7 +132,7 @@ public:
         { b.setTooltip (tip); b.onClick = std::move (fn); addAndMakeVisible (b); };
         btn (undoBtn, "Undo (Cmd+Z)", [this] { proc.recipeUndo.undo(); });
         btn (redoBtn, "Redo (Cmd+Shift+Z)", [this] { proc.recipeUndo.redo(); });
-        btn (openBtn, "Open a recipe (.xml). Old Serum FM Wavetable Studio recipes open too.", [this] { openRecipe(); });
+        openBtn.onClick = [this] { openRecipe(); }; // in MENU now; the browser replaces it in the header
         btn (saveBtn, "Save this recipe (.xml, same format as the original app)", [this] { saveRecipe(); });
         btn (randBtn, "Randomize the recipe", [this] { randomize(); });
         btn (keysBtn, "Show / hide the on-screen keyboard", [this] { if (onToggleKeys) onToggleKeys (keysBtn.getToggleState()); });
@@ -152,7 +191,8 @@ public:
         ampView.colour = theme::wave;
         ampView.getAdsr = [this] { return adsrOf ("attack", "decay", "sustain", "release"); };
         env2View.getAdsr = [this] { return adsrOf ("env2a", "env2d", "env2s", "env2r"); };
-        env2View.getLevel = [this] { return proc.getSynth().displayPosition.load() >= 0 ? proc.getSynth().displayEnv2.load() : 0.0f; };
+        ampView.getPlayhead  = [this] { auto& sy = proc.getSynth(); return std::array<float, 3> { sy.displayEnvTime.load(), sy.displayRelTime.load(), sy.displayAmp.load() }; };
+        env2View.getPlayhead = [this] { auto& sy = proc.getSynth(); return std::array<float, 3> { sy.displayEnvTime.load(), sy.displayRelTime.load(), sy.displayEnv2.load() }; };
         lfoView.getShape = [this] { return (int) proc.apvts.getRawParameterValue ("lfoshape")->load(); };
         lfoView.getPhase = [this] { return proc.getSynth().displayLfo.load(); };
         for (auto* v : std::initializer_list<juce::Component*> { &ampView, &env2View, &lfoView }) addAndMakeVisible (v);
@@ -179,8 +219,12 @@ public:
 
         updateRateKnob();
         select (0);
+        browser.onLoaded = [this] { select (0); };
+        addChildComponent (browser);
         addChildComponent (about); // last, so it sits above everything
         if (juce::SystemStats::getEnvironmentVariable ("FMWS_SHOW_ABOUT", {}).isNotEmpty()) about.setVisible (true);
+        if (juce::SystemStats::getEnvironmentVariable ("FMWS_SHOW_MODDRAG", {}).isNotEmpty()) modDragSource = srcLfo;
+        if (juce::SystemStats::getEnvironmentVariable ("FMWS_SHOW_BROWSER", {}).isNotEmpty()) juce::MessageManager::callAsync ([this] { browser.open(); });
     }
 
     std::function<void (bool)> onToggleKeys;
@@ -213,17 +257,22 @@ public:
     {
         // header
         auto h = juce::Rectangle<int> (0, 0, getWidth(), 36).reduced (8, 6);
-        titleBtn.setBounds (h.removeFromLeft (172).withTrimmedLeft (2));
+        titleBtn.setBounds (h.removeFromLeft (168).withTrimmedLeft (2));
         h.removeFromLeft (4);
         menuBtn.setBounds (h.removeFromRight (52)); h.removeFromRight (6);
-        dragTile.setBounds (h.removeFromRight (128)); h.removeFromRight (10);
+        dragTile.setBounds (h.removeFromRight (122)); h.removeFromRight (8);
         keysBtn.setBounds (h.removeFromRight (44)); h.removeFromRight (4);
         randBtn.setBounds (h.removeFromRight (40)); h.removeFromRight (4);
         saveBtn.setBounds (h.removeFromRight (44)); h.removeFromRight (4);
-        openBtn.setBounds (h.removeFromRight (46)); h.removeFromRight (10);
-        redoBtn.setBounds (h.removeFromRight (44)); h.removeFromRight (4);
-        undoBtn.setBounds (h.removeFromRight (44)); h.removeFromRight (12);
-        nameLabel.setBounds (h);
+        h.removeFromRight (6);
+        redoBtn.setBounds (h.removeFromRight (26)); h.removeFromRight (3);
+        undoBtn.setBounds (h.removeFromRight (26)); h.removeFromRight (8);
+        {
+            auto nm = h.withSizeKeepingCentre (juce::jmin (300, h.getWidth()), h.getHeight());
+            prevRecipe.setBounds (nm.removeFromLeft (22)); nm.removeFromLeft (2);
+            nextRecipe.setBounds (nm.removeFromRight (22)); nm.removeFromRight (2);
+            nameBtn.setBounds (nm);
+        }
 
         auto body = juce::Rectangle<int> (8, 44, getWidth() - 16, baseH - 52);
         strip = body.removeFromBottom (124);
@@ -247,6 +296,7 @@ public:
 
         layoutStrip();
         about.setBounds (getLocalBounds());
+        browser.setBounds (0, 37, getWidth(), baseH - 37);
         keyboard.setBounds (8, baseH, getWidth() - 16, keysH - 8);
         keyboard.setKeyWidth ((float) keyboard.getWidth() / 49.0f);
         keyboard.setLowestVisibleKey (24);
@@ -270,14 +320,13 @@ public:
 
         undoBtn.setEnabled (proc.recipeUndo.canUndo());
         redoBtn.setEnabled (proc.recipeUndo.canRedo());
-        if (! nameLabel.isBeingEdited() && nameLabel.getText() != proc.recipeName())
-            nameLabel.setText (proc.recipeName(), juce::dontSendNotification);
+        if (nameBtn.text != proc.recipeName()) { nameBtn.text = proc.recipeName(); nameBtn.repaint(); }
         const int n = recipe.getNumChildren();
         if (n > 0 && oscEditor.getIndex() >= n) select (n - 1);
         delBtn.setEnabled (n > 1);
         addBtn.setEnabled (n < kMaxOscs);
 
-        lfoView.repaint(); mwView.repaint(); env2View.repaint();
+        lfoView.repaint(); mwView.repaint(); env2View.repaint(); ampView.repaint();
         for (auto* k : { &ampA, &ampD, &ampS, &ampR, &e2A, &e2D, &e2S, &e2R, &lfoRate, &lfoDiv, &wtPos, &level, &pitch })
             if (k->isVisible()) k->repaint();
     }
@@ -305,6 +354,44 @@ public:
     }
 
     juce::ValueTree currentRecipe() const { return recipe; }
+
+    void setModDrag (int src) { modDragSource = src; repaint(); }
+
+    void paintOverChildren (juce::Graphics& g) override
+    {
+        if (modDragSource < 0) return;
+        const auto c = theme::modColour (modDragSource);
+        // drop targets: the wave display (a box) and the modulatable knobs (circles around the knob, not the label)
+        auto disp = tableView.getBounds().toFloat();
+        juce::Array<juce::Rectangle<float>> knobs;
+        for (auto* k : { &wtPos, &level, &pitch, lfoRate.isVisible() ? &lfoRate : &lfoDiv })
+        {
+            auto b = k->getBounds().toFloat().withTrimmedBottom (13);
+            const float d = juce::jmin (b.getWidth(), b.getHeight());
+            knobs.add (b.withSizeKeepingCentre (d, d));
+        }
+
+        // SOFT DIM: everything else fades a little, targets keep a thin ring and a "+" badge
+        {
+            juce::Path shade; shade.addRectangle (getLocalBounds().toFloat());
+            shade.addRoundedRectangle (disp, 4.0f);
+            for (auto& k : knobs) shade.addEllipse (k.expanded (2.0f));
+            shade.setUsingNonZeroWinding (false);
+            g.setColour (theme::bg.withAlpha (0.45f)); g.fillPath (shade);
+            g.setColour (c.withAlpha (0.9f));
+            g.drawRoundedRectangle (disp.reduced (0.5f), 4.0f, 1.2f);
+            for (auto& k : knobs)
+            {
+                g.drawEllipse (k.expanded (2.0f), 1.2f);
+                auto badge = juce::Rectangle<float> (11, 11).withCentre ({ k.getRight() - 1.0f, k.getY() + 1.0f });
+                g.fillEllipse (badge);
+                g.setColour (theme::stripText); g.drawLine (badge.getCentreX() - 3, badge.getCentreY(), badge.getCentreX() + 3, badge.getCentreY(), 1.3f);
+                g.drawLine (badge.getCentreX(), badge.getCentreY() - 3, badge.getCentreX(), badge.getCentreY() + 3, 1.3f);
+                g.setColour (c.withAlpha (0.9f));
+            }
+        }
+    }
+
     void setKeys (bool on) { keyboard.setVisible (on); keysBtn.setToggleState (on, juce::dontSendNotification); }
 
 private:
@@ -345,11 +432,11 @@ private:
         const int kw = 40, kh = 54;
         auto section = [&] (int w) { auto a = s.removeFromLeft (w); if (s.getWidth() > 0) { dividers.add (s.getX() + 4); s.removeFromLeft (9); } return a; };
         auto title = [&] (juce::Rectangle<int>& a, const juce::String& t) { stripTitles.add ({ t, a.removeFromTop (18).toFloat() }); a.removeFromTop (2); };
-        auto chipRow = [&] (juce::Rectangle<int>& a, ModSourceChip& c, int w) { c.setBounds (a.removeFromTop (18).removeFromLeft (w)); a.removeFromTop (2); };
+        auto chipRow = [&] (juce::Rectangle<int>& a, ModSourceChip& c, int w) { auto row = a.removeFromTop (18); c.setBounds (row.removeFromLeft (w).withSizeKeepingCentre (w, 15)); a.removeFromTop (2); };
 
         // MOD WHEEL first, like on a keyboard
         auto mw = section (42);
-        chipRow (mw, mwChip, 42);
+        chipRow (mw, mwChip, 40);
         mwView.setBounds (mw.withSizeKeepingCentre (28, mw.getHeight()));
 
         // AMP
@@ -360,13 +447,13 @@ private:
 
         // ENV 2
         auto e2 = section (4 * kw);
-        chipRow (e2, env2Chip, 62);
+        chipRow (e2, env2Chip, 54);
         { auto row = e2.removeFromTop (kh); for (auto* k : { &e2A, &e2D, &e2S, &e2R }) k->setBounds (row.removeFromLeft (kw)); }
         e2.removeFromTop (4); env2View.setBounds (e2);
 
         // LFO
         auto lfo = section (164);
-        chipRow (lfo, lfoChip, 52);
+        chipRow (lfo, lfoChip, 44);
         {
             auto row = lfo.removeFromTop (kh);
             auto k = row.removeFromLeft (kw + 4); lfoRate.setBounds (k); lfoDiv.setBounds (k);
@@ -381,7 +468,7 @@ private:
         auto v = s;
         {
             auto t = v.removeFromTop (18);
-            velChip.setBounds (t.removeFromRight (58));
+            velChip.setBounds (t.removeFromRight (50).withSizeKeepingCentre (50, 15));
             stripTitles.add ({ "VOICE", t.toFloat() });
             v.removeFromTop (2);
         }
@@ -514,6 +601,7 @@ private:
             r.push_back (o);
         }
         proc.loadRecipe (r, "Random " + juce::String::toHexString (rnd.nextInt (0xffff)).toUpperCase());
+        proc.apvts.state.setProperty ("recipeFile", "", nullptr);
         select (0);
     }
 
@@ -536,7 +624,9 @@ private:
     void saveRecipe()
     {
         FmwsProcessor::recipeFolder().createDirectory();
-        auto f = FmwsProcessor::recipeFolder().getChildFile (juce::File::createLegalFileName (proc.recipeName()) + ".xml");
+        auto cur = proc.currentRecipeFile();
+        auto f = cur.existsAsFile() && cur.isAChildOf (FmwsProcessor::recipeFolder()) ? cur
+               : FmwsProcessor::recipeFolder().getChildFile (juce::File::createLegalFileName (proc.recipeName()) + ".xml");
         chooser = std::make_unique<juce::FileChooser> ("Save recipe", f, "*.xml");
         chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
             [this] (const juce::FileChooser& fc)
@@ -554,7 +644,9 @@ private:
     {
         juce::PopupMenu m, frames;
         auto& eo = proc.exportOptions;
-        m.addItem ("Init recipe", [this] { proc.loadRecipe (defaultRecipe(), "Untitled"); select (0); });
+        m.addItem ("Init recipe", [this] { proc.loadRecipe (defaultRecipe(), "Untitled"); proc.apvts.state.setProperty ("recipeFile", "", nullptr); select (0); });
+        m.addItem ("Browse recipes...", [this] { browser.open(); });
+        m.addItem ("Open recipe file...", [this] { openRecipe(); });
         m.addSectionHeader ("EXPORT");
         for (int n : { 256, 128, 64, 32, 16, 8, 4, 2, 1 })
             frames.addItem (juce::String (n) + (n == 1 ? " frame" : " frames"), true, eo.numFrames == n, [&eo, n] { eo.numFrames = n; });
@@ -589,10 +681,13 @@ private:
     juce::ValueTree recipe;
     ModHost modHost;
 
-    juce::Label nameLabel;
+    RecipeNameButton nameBtn;
+    juce::TextButton prevRecipe { juce::String::fromUTF8 ("\xe2\x97\x80") }, nextRecipe { juce::String::fromUTF8 ("\xe2\x96\xb6") };
+    RecipeBrowser browser { proc };
     TitleButton titleBtn;
     AboutOverlay about;
-    juce::TextButton undoBtn { "UNDO" }, redoBtn { "REDO" }, openBtn { "OPEN" }, saveBtn { "SAVE" }, randBtn { "RND" },
+    ArrowIconButton undoBtn { false }, redoBtn { true };
+    juce::TextButton openBtn { "OPEN" }, saveBtn { "SAVE" }, randBtn { "RND" },
                      keysBtn { "KEYS" }, menuBtn { "MENU" };
     juce::TextButton addBtn { "+" }, dupBtn { "DUP" }, delBtn { "DEL" },
                      upBtn { juce::String::fromUTF8 ("\xe2\x96\xb2") }, downBtn { juce::String::fromUTF8 ("\xe2\x96\xbc") };
@@ -604,8 +699,8 @@ private:
     OscEditor oscEditor;
 
     ModSourceChip env2Chip { srcEnv2, "ENV 2" }, lfoChip { srcLfo, "LFO" }, mwChip { srcModWheel, "MW" }, velChip { srcVelocity, "VELO" };
-    ModKnob ampA { "A", -1, &modHost }, ampD { "D", -1, &modHost }, ampS { "S", -1, &modHost }, ampR { "R", -1, &modHost };
-    ModKnob e2A { "A", -1, &modHost }, e2D { "D", -1, &modHost }, e2S { "S", -1, &modHost }, e2R { "R", -1, &modHost };
+    ModKnob ampA { "ATK", -1, &modHost }, ampD { "DEC", -1, &modHost }, ampS { "SUS", -1, &modHost }, ampR { "REL", -1, &modHost };
+    ModKnob e2A { "ATK", -1, &modHost }, e2D { "DEC", -1, &modHost }, e2S { "SUS", -1, &modHost }, e2R { "REL", -1, &modHost };
     ModKnob lfoRate { "RATE", dstLfoRate, &modHost }, lfoDiv { "RATE", dstLfoRate, &modHost };
     ModKnob wtPos { "WT POS", dstPosition, &modHost }, level { "LEVEL", dstLevel, &modHost },
             pitch { "PITCH", dstPitch, &modHost };
@@ -626,6 +721,7 @@ private:
     uint64_t lastCounter = ~0ull;
     std::unique_ptr<juce::FileChooser> chooser;
     juce::ValueTree clipboardOsc;
+    int modDragSource = -1;
 };
 
 // ============================================================================
@@ -675,6 +771,9 @@ void FmwsEditor::resized()
 }
 
 bool FmwsEditor::keyPressed (const juce::KeyPress& k) { return content->handleKey (k); }
+
+void FmwsEditor::dragOperationStarted (const juce::DragAndDropTarget::SourceDetails& d) { content->setModDrag (fmws::parseModDrag (d.description)); }
+void FmwsEditor::dragOperationEnded (const juce::DragAndDropTarget::SourceDetails&)     { content->setModDrag (-1); }
 
 void FmwsEditor::timerCallback()
 {

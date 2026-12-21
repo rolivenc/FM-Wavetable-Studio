@@ -75,7 +75,8 @@ inline std::unique_ptr<juce::XmlElement> recipeToLegacyXml (const Recipe& rec, c
     for (auto& o : rec)
     {
         auto* e = root->createNewChildElement ("Osc");
-        add (e, "Waveshape", juce::String (o.legacyWaveshape()));
+        add (e, "Waveshape", juce::String (o.legacyWaveshape())); // new shapes fall back to a sine in the original app
+        if (! o.isLegacyShape()) add (e, "Shape", shapeName (o.shape));
         add (e, "Harmonic", juce::String (o.harmonic));
         add (e, "StartingFeedNext", juce::String (o.fmStart));
         add (e, "EndingFeedNext", juce::String (o.fmEnd));
@@ -106,7 +107,12 @@ inline bool legacyXmlToRecipe (const juce::XmlElement& root, Recipe& out, juce::
             const int v = juce::jlimit (0, 255, t.getIntValue());
             const bool b = t.equalsIgnoreCase ("true");
             const auto tag = p->getTagName();
-            if      (tag == "Waveshape")          o.setLegacyWaveshape (juce::jmin (v, kNumShapes * 5 - 1));
+            if      (tag == "Waveshape")          o.setLegacyWaveshape (juce::jmin (v, kNumLegacyShapes * 5 - 1));
+            else if (tag == "Shape")
+            {
+                for (int k = kNumLegacyShapes; k < kNumShapes; ++k)
+                    if (t == shapeName (k)) { const auto pw = o.power; o.shape = (uint8_t) k; o.power = pw; }
+            }
             else if (tag == "Harmonic")           o.harmonic = (uint8_t) v;
             else if (tag == "StartingFeedNext")   o.fmStart = (uint8_t) v;
             else if (tag == "EndingFeedNext")     o.fmEnd = (uint8_t) v;

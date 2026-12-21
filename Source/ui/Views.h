@@ -82,10 +82,10 @@ public:
             g.setColour (theme::wave); g.strokePath (p, juce::PathStrokeType (1.5f));
         }
 
-        g.setFont (theme::label (11.5f));
-        g.setColour (theme::textDim);
-        g.drawText (juce::String (cur + 1) + " / " + juce::String (nf), r.reduced (9, 6), juce::Justification::topLeft);
-        if (busy) { g.setColour (theme::green); g.drawText ("RENDERING", r.reduced (9, 6), juce::Justification::bottomLeft); }
+        g.setFont (theme::thin (13.0f));
+        g.setColour (theme::textDim.brighter (0.2f));
+        g.drawText (juce::String (cur + 1) + " / " + juce::String (nf), r.reduced (9, 5), juce::Justification::topLeft);
+        if (busy) { g.setColour (theme::green); g.drawText ("rendering", r.reduced (9, 5), juce::Justification::bottomLeft); }
         if (dropHover)
         {
             g.setColour (theme::modColour (dropSource).withAlpha (0.25f));
@@ -134,20 +134,19 @@ private:
     {
         g.setColour (juce::Colours::black.withAlpha (0.25f)); g.fillRect (bar);
         auto track = bar.reduced (5.0f, 8.0f);
-        g.setColour (juce::Colours::white.withAlpha (0.08f)); g.fillRoundedRectangle (track, 2.0f);
         auto yOf = [&] (float v) { return track.getBottom() - v * track.getHeight(); };
+        g.setColour (juce::Colour (0xff3a454b)); g.fillRoundedRectangle (track, 2.0f);           // grey when empty
+        g.setColour (theme::teal);                                                               // fills teal as you go up
+        g.fillRoundedRectangle (track.withTop (yOf (position)), 2.0f);
         if (modHi > modLo + 1e-4f)
         {
-            g.setColour (theme::modColour (0).withAlpha (0.35f));
-            g.fillRect (juce::Rectangle<float>::leftTopRightBottom (track.getX(), yOf (modHi), track.getRight(), yOf (modLo)));
+            g.setColour (juce::Colours::white.withAlpha (0.22f));
+            g.fillRect (juce::Rectangle<float>::leftTopRightBottom (track.getX() - 2, yOf (modHi), track.getRight() + 2, yOf (modLo)));
         }
-        g.setColour (theme::wave);
-        g.fillRoundedRectangle (juce::Rectangle<float> (track.getWidth() + 4, 4).withCentre ({ track.getCentreX(), yOf (position) }), 1.5f);
+        g.setColour (juce::Colours::white);
+        g.fillRoundedRectangle (juce::Rectangle<float> (track.getWidth() + 4, 2.5f).withCentre ({ track.getCentreX(), yOf (position) }), 1.0f);
         if (live >= 0)
-        {
-            g.setColour (juce::Colours::white);
-            g.fillEllipse (juce::Rectangle<float> (4.5f, 4.5f).withCentre ({ track.getCentreX(), yOf (live) }));
-        }
+            g.fillEllipse (juce::Rectangle<float> (5.0f, 5.0f).withCentre ({ track.getCentreX(), yOf (live) }));
     }
 
     juce::Path framePath (int frame, juce::Rectangle<float> a, int points) const
@@ -233,7 +232,7 @@ public:
             if (i == dragFrom && dragTo >= 0) { g.setColour (juce::Colours::black.withAlpha (0.45f)); g.fillRect (row); continue; }
 
             auto a = row.reduced (6, 0);
-            g.setFont (theme::label (11.0f)); g.setColour (theme::textDim);
+            g.setFont (theme::thin (12.5f)); g.setColour (theme::textDim);
             g.drawText (juce::String (i + 1), a.removeFromLeft (14), juce::Justification::centredLeft);
 
             // routing glyphs: FM (green arrow down) and OUT (blue arrow right), dimmed when off
@@ -247,7 +246,7 @@ public:
                 g.setFont (theme::label (10.5f)); g.setColour (theme::green);
                 g.drawText (powerName (o.power), a.removeFromRight (30), juce::Justification::centredRight);
             }
-            g.setFont (theme::regular (13.0f));
+            g.setFont (sel ? theme::medium (13.5f) : theme::regular (13.5f));
             g.setColour (o.mute ? theme::textDim.withAlpha (0.5f) : (sel ? juce::Colours::white : theme::text));
             juce::String t = shapeName (o.shape);
             if (o.harmonic > 0) t << " x" << (o.harmonic + 1);
