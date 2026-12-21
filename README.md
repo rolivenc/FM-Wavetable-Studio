@@ -36,7 +36,15 @@ rendered by the original C# code.
 
 ## Fixes over the original
 - A frame where every OUTPUT is at 0 used to produce NaN (a corrupt table). It's now silence.
-- Preview playback is band-limited. The exported table is unchanged.
+- **Anti-aliased tables** (MENU > Anti-aliasing, default 16x). The original sampled every cycle straight at
+  2048 points, so FM sidebands and sharp edges above the frame's Nyquist folded back as inharmonic noise.
+  Now each cycle is evaluated at 2048 x oversample points, transformed, and only harmonics 0..1023 are kept.
+  On an FM-heavy patch that takes the fold-back from about -1 dB (mostly noise) to about -26 dB at 16x and
+  about -38 dB at 64x. While you drag a knob you hear/see the instant original-quality table, and the clean one
+  replaces it a moment later. Each oscillator is band-limited once when it changes, so recipes with static FM
+  stay nearly as fast as before. Exports always wait for the clean table.
+  "Off (original app)" gives the old output sample for sample.
+- Preview playback is band-limited per note as well.
 
 ## Build (Mac)
 Double-click `build_mac.command`. It generates `build-xcode/FMWavetableStudio.xcodeproj`, builds the VST3,

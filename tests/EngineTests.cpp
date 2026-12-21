@@ -303,8 +303,80 @@ int main()
             WavetableBank bank; bank.raw.resize (table.size());
             const double tRender = ms ([&] { renderTable (r, bank.raw.data()); });
             const double tBank   = ms ([&] { bank.build ([] { return false; }); });
-            std::printf ("speed: %-22s render %7.2f ms + band-limit %6.2f ms\n", name, tRender, tBank);
+            const double t16 = ms ([&] { renderTable (r, bank.raw.data(), kNumFrames, 16); });
+            std::printf ("speed: %-22s render %7.2f ms + band-limit %6.2f ms | 16x anti-alias render %8.2f ms\n", name, tRender, tBank, t16);
         }
+    }
+
+    // 13. anti-aliasing (oversampled + band-limited render)
+    {
+        // error of a table vs a reference, in dB of the reference's energy, DC ignored per frame
+        auto errDb = [] (const std::vector<float>& ref, const std::vector<float>& t)
+        {
+            double e = 0, p = 0;
+            for (int f = 0; f < kNumFrames; ++f)
+            {
+                double ma = 0, mb = 0;
+                for (int i = 0; i < kFrameSize; ++i) { ma += ref[(size_t) f * kFrameSize + i]; mb += t[(size_t) f * kFrameSize + i]; }
+                ma /= kFrameSize; mb /= kFrameSize;
+                for (int i = 0; i < kFrameSize; ++i)
+                {
+                    const double a = ref[(size_t) f * kFrameSize + i] - ma, b = t[(size_t) f * kFrameSize + i] - mb;
+                    e += (a - b) * (a - b); p += a * a;
+                }
+            }
+            return 10.0 * std::log10 (e / p + 1e-30);
+        };
+        std::vector<float> ref (table.size()), t1 (table.size()), t16 (table.size()), t16p (table.size());
+
+        // a plain sine has nothing to alias: band-limiting must leave it alone
+        {
+            Osc o; o.harmonic = 4; o.outStart = o.outEnd = 255;
+            renderTable ({ o }, t1.data(), kNumFrames, 1);
+            renderTable ({ o }, t16.data(), kNumFrames, 16);
+            double d = 0; for (size_t i = 0; i < t1.size(); ++i) d = std::max (d, (double) std::abs (t1[i] - t16[i]));
+            CHECK (d < 1e-5, "anti-alias changed a pure sine: %g", d);
+        }
+
+        // sine -> saw FM: at 1x almost all of it is fold-back; 16x must get close to a 128x reference
+        Osc m; m.shape = 0; m.harmonic = 7; m.fmStart = 0; m.fmEnd = 255;
+        Osc c; c.shape = 3; c.harmonic = 1; c.outStart = c.outEnd = 255;
+        const Recipe fmr { m, c };
+        renderTable (fmr, ref.data(), kNumFrames, 128);
+        renderTable (fmr, t1.data(), kNumFrames, 1);
+        renderTable (fmr, t16.data(), kNumFrames, 16);
+        const double e1 = errDb (ref, t1), e16 = errDb (ref, t16);
+        CHECK (e1 > -6.0, "1x should alias heavily on this recipe (got %g dB)", e1);
+        CHECK (e16 < -20.0, "16x not clean enough: %g dB", e16);
+        std::printf ("anti-alias: sine->saw FM error vs 128x ref: 1x %.1f dB, 16x %.1f dB\n", e1, e16);
+
+        // rendering is deterministic (threads split the frames when FM morphs)
+        renderTable (fmr, t16p.data(), kNumFrames, 16);
+        CHECK (std::memcmp (t16.data(), t16p.data(), t16.size() * sizeof (float)) == 0, "oversampled render not deterministic");
+
+        // static FM (oscillators computed once, then only mixed) is band-limited too
+        {
+            Osc sm = m; sm.fmStart = sm.fmEnd = 180; Osc sc = c; sc.outStart = 0; sc.outEnd = 255;
+            renderTable ({ sm, sc }, ref.data(), kNumFrames, 128);
+            renderTable ({ sm, sc }, t1.data(), kNumFrames, 1);
+            renderTable ({ sm, sc }, t16.data(), kNumFrames, 16);
+            const double s1 = errDb (ref, t1), s16 = errDb (ref, t16);
+            CHECK (s16 < -20.0 && s16 < s1 - 15.0, "static-FM anti-alias: 1x %g dB, 16x %g dB", s1, s16);
+        }
+
+        // an oversampled render still aborts
+        int calls = 0;
+        CHECK (! renderTable (fmr, t16p.data(), [&] { return ++calls > 5; }, kNumFrames, 16), "oversampled render did not abort");
+
+        // the golden recipes stay finite and in range when band-limited (Gibbs overshoot is small)
+        float pk = 0;
+        for (auto& g : kGolden)
+        {
+            Recipe r; for (auto& o : g.oscs) r.push_back (fromRow (o.t));
+            renderTable (r, t16.data(), kNumFrames, 16);
+            for (auto v : t16) { CHECK (std::isfinite (v), "band-limited NaN"); pk = std::max (pk, std::abs (v)); }
+        }
+        CHECK (pk < 1.3f, "band-limited overshoot too large: %g", pk);
     }
 
     std::printf (failures == 0 ? "ALL TESTS PASSED\n" : "%d FAILURE(S)\n", failures);

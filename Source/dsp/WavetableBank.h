@@ -16,6 +16,7 @@ struct WavetableBank
     std::vector<float> levels;                 // kLevels * numFrames * (kFrameSize + 1), +1 guard sample for interpolation
     float peak = 0.0f;
     uint64_t generation = 0;
+    int oversample = 1;                        // anti-alias quality `raw` was rendered at (1 = original app)
 
     const float* level (int lvl, int frame) const noexcept
     {

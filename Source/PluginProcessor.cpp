@@ -97,7 +97,48 @@ void FmwsProcessor::attachRecipeListener()
     syncMods();
 }
 
-void FmwsProcessor::requestRender() { renderer.request (treeToRecipe (listenedRecipe)); }
+void FmwsProcessor::requestRender() { renderer.request (treeToRecipe (listenedRecipe), getAntiAlias()); }
+
+const char* FmwsProcessor::antiAliasName (int os)
+{
+    switch (os)
+    {
+        case 1:  return "Off (original app)";
+        case 4:  return "4x (fast)";
+        case 16: return "16x (default)";
+        case 64: return "64x (max, slower)";
+        default: return "?";
+    }
+}
+
+int FmwsProcessor::getAntiAlias() const
+{
+    const int v = (int) apvts.state.getProperty ("antiAlias", kAntiAliasDefault);
+    for (int c : kAntiAliasChoices) if (c == v) return v;
+    return kAntiAliasDefault;
+}
+
+void FmwsProcessor::setAntiAlias (int os)
+{
+    if (os == getAntiAlias()) return;
+    apvts.state.setProperty ("antiAlias", os, nullptr);
+    requestRender();
+}
+
+TableRenderer::BankPtr FmwsProcessor::exportBank()
+{
+    // The published bank may still be the quick draft (or an older edit) while the clean pass runs.
+    // An export must always be the finished table, so render it here if it isn't ready yet.
+    auto bank = currentBank();
+    const int os = getAntiAlias();
+    if (bank != nullptr && ! renderer.isBusy() && bank->oversample == os) return bank;
+
+    auto b = std::make_shared<WavetableBank>();
+    b->raw.resize ((size_t) kNumFrames * kFrameSize);
+    b->oversample = os;
+    renderTable (treeToRecipe (recipeTree()), b->raw.data(), kNumFrames, os);
+    return b;
+}
 
 TableRenderer::BankPtr FmwsProcessor::currentBank() const
 {
@@ -280,7 +321,7 @@ juce::File FmwsProcessor::userFolder()
 
 juce::File FmwsProcessor::exportWavetable (juce::File target)
 {
-    auto bank = currentBank();
+    auto bank = exportBank();
     if (bank == nullptr) return {};
     const auto wav = makeSerumWav (bank->raw.data(), bank->numFrames, exportOptions);
     if (target == juce::File())

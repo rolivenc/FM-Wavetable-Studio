@@ -67,6 +67,12 @@ public:
     std::atomic<int> libraryVersion { 0 }; // bumps when a recipe is saved, so the browser rescans
     juce::File exportWavetable (juce::File target = {}); // empty target -> auto-named file in the Wavetables folder
 
+    // Anti-aliasing of the rendered table (saved with the session). 1 = the original app's output.
+    static constexpr int kAntiAliasChoices[] = { 1, 4, 16, 64 };
+    static const char* antiAliasName (int oversample);
+    int getAntiAlias() const;
+    void setAntiAlias (int oversample);
+
     fmws::ExportOptions exportOptions;
 
     static juce::File userFolder();
@@ -78,6 +84,7 @@ public:
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     void requestRender();
+    fmws::TableRenderer::BankPtr exportBank(); // the current recipe at full quality, rendering it now if needed
     void treeChanged (juce::ValueTree& t) { if (t == listenedMods || t.getParent() == listenedMods) syncMods(); else requestRender(); }
     void valueTreePropertyChanged (juce::ValueTree& t, const juce::Identifier&) override { treeChanged (t); }
     void valueTreeChildAdded (juce::ValueTree& p, juce::ValueTree&) override { treeChanged (p); }

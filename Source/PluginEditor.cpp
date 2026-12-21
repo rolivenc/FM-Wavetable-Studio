@@ -643,7 +643,7 @@ private:
 
     void showMenu()
     {
-        juce::PopupMenu m, frames;
+        juce::PopupMenu m, frames, aa;
         auto& eo = proc.exportOptions;
         m.addItem ("Browse recipes...", [this] { browser.open(); });
         m.addItem ("Open recipe file...", [this] { openRecipe(); });
@@ -653,6 +653,9 @@ private:
         for (int n : { 256, 128, 64, 32, 16, 8, 4, 2, 1 })
             frames.addItem (juce::String (n) + (n == 1 ? " frame" : " frames"), true, eo.numFrames == n, [&eo, n] { eo.numFrames = n; });
         m.addSubMenu ("Frames in exported table", frames);
+        for (int os : FmwsProcessor::kAntiAliasChoices)
+            aa.addItem (FmwsProcessor::antiAliasName (os), true, proc.getAntiAlias() == os, [this, os] { proc.setAntiAlias (os); });
+        m.addSubMenu ("Anti-aliasing", aa);
         m.addItem ("Normalize to 0 dB", true, eo.normalize, [&eo] { eo.normalize = ! eo.normalize; });
         m.addItem ("Remove DC per frame", true, eo.removeDc, [&eo] { eo.removeDc = ! eo.removeDc; });
         m.addItem ("Export wavetable as...", [this] { exportAs(); });

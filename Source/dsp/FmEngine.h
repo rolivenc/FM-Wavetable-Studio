@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 #include "ShapesSK.h"
+#include "BandLimit.h"
 
 namespace fmws
 {
@@ -192,12 +193,13 @@ inline double oscValue (int shape, int power, double x, bool invert)
 
 // One loop per shape, with the shape fixed at compile time so the switch is resolved outside the loop.
 // fill (v, xs, h, prev, fmIn): v[s] = oscValue (shape, power, xs[s] * h + prev[s] * fmIn * kFmIndex, invert)
+// len is kFrameSize, or kFrameSize * oversample when the table is being band-limited.
 namespace detail
 {
 template <int Shape>
-inline void fillShape (double* v, const double* xs, double h, const double* prev, double in, double div, bool invert)
+inline void fillShape (double* v, const double* xs, int len, double h, const double* prev, double in, double div, bool invert)
 {
-    for (int s = 0; s < kFrameSize; ++s)
+    for (int s = 0; s < len; ++s)
     {
         const double x = prev != nullptr ? xs[s] * h + prev[s] * in * kFmIndex : xs[s] * h;
         double r = shapeRaw (Shape, x) / div;
@@ -206,19 +208,19 @@ inline void fillShape (double* v, const double* xs, double h, const double* prev
     }
 }
 
-using FillFn = void (*) (double*, const double*, double, const double*, double, double, bool);
+using FillFn = void (*) (double*, const double*, int, double, const double*, double, double, bool);
 
 template <int... S>
 constexpr std::array<FillFn, sizeof... (S)> makeFillTable (std::integer_sequence<int, S...>) { return { &fillShape<S>... }; }
 
-inline void fillOsc (const Osc& o, double* v, const double* xs, const double* prev, double in)
+inline void fillOsc (const Osc& o, double* v, const double* xs, int len, const double* prev, double in)
 {
     static constexpr auto table = makeFillTable (std::make_integer_sequence<int, kNumShapes>{});
     static const double div[kNumPowers] = { 1.0, 10.0, 100.0, 1000.0, 10000.0 };
     const double d = div[o.power < kNumPowers ? o.power : 0];
     const double h = o.harmonic + 1;
-    if (o.shape < kNumShapes) table[o.shape] (v, xs, h, prev, in, d, o.phaseInvert);
-    else for (int s = 0; s < kFrameSize; ++s) v[s] = 0.0; // out-of-range shape renders silence
+    if (o.shape < kNumShapes) table[o.shape] (v, xs, len, h, prev, in, d, o.phaseInvert);
+    else for (int s = 0; s < len; ++s) v[s] = 0.0; // out-of-range shape renders silence
 }
 } // namespace detail
 
@@ -290,7 +292,18 @@ inline bool parallelFrames (int numFrames, int numThreads, AbortFn& shouldAbort,
 //    so recipes that only morph output levels compute every oscillator once instead of 256 times
 //  * oscillators that are silent this frame and feed nothing audible are skipped
 //  * frames are split across CPU cores when the FM amounts morph
+//
+// Anti-aliasing (oversample > 1, a power of two):
+// the original sampled each cycle straight at 2048 points, so FM sidebands and sharp edges above the
+// frame's Nyquist folded back as inharmonic noise (its author's one regret about the app). Here each
+// oscillator is evaluated at 2048 * oversample points (its FM input too, so the FM is computed at the
+// high rate), then band-limited to harmonics 0..1023 once, when it is recomputed. Mixing is linear, so
+// mixing the band-limited oscillators equals band-limiting the mix, and the per-frame cost is unchanged.
+// oversample = 1 is the original app's output, sample for sample.
 // ---------------------------------------------------------------------------
+constexpr int kAntiAliasOff     = 1;
+constexpr int kAntiAliasDefault = 16;
+
 namespace detail
 {
 struct FrameRenderer
@@ -298,19 +311,23 @@ struct FrameRenderer
     const std::vector<const Osc*>& oscs;
     const double* fm;    // [frame * N + i]
     const double* gain;  // [frame * N + i]
-    const double* xs;    // phase of each sample, 0..2pi
+    const double* xs;    // phase of each sample, 0..2pi (len of them)
     float* out;
+    const int len;       // samples per oscillator buffer: kFrameSize * oversample
 
     // per-oscillator cache: the buffer and the FM input it was rendered with
-    std::vector<double> vals;
+    std::vector<double> vals;      // n * len, at the (over)sampling rate: feeds the next oscillator
+    std::vector<double> lo;        // n * kFrameSize band-limited copies, only when len > kFrameSize
+    CycleDecimator decimator;
     std::vector<double> inFm;
     std::vector<uint32_t> version, inVersion;
     std::vector<char> valid, needed;
     int lastFrame = -1;
 
-    FrameRenderer (const std::vector<const Osc*>& o, const double* f, const double* g, const double* x, float* dst)
-        : oscs (o), fm (f), gain (g), xs (x), out (dst),
-          vals (o.size() * kFrameSize), inFm (o.size(), 0.0), version (o.size(), 0), inVersion (o.size(), 0),
+    FrameRenderer (const std::vector<const Osc*>& o, const double* f, const double* g, const double* x, float* dst,
+                   int samplesPerOsc = kFrameSize)
+        : oscs (o), fm (f), gain (g), xs (x), out (dst), len (samplesPerOsc),
+          vals (o.size() * (size_t) samplesPerOsc), lo (samplesPerOsc > kFrameSize ? o.size() * kFrameSize : 0), inFm (o.size(), 0.0), version (o.size(), 0), inVersion (o.size(), 0),
           valid (o.size(), 0), needed (o.size(), 0) {}
 
     void render (int f)
@@ -336,14 +353,16 @@ struct FrameRenderer
             const bool upstream = in != 0.0;
             if (valid[i] && inFm[i] == in && (! upstream || inVersion[i] == version[i - 1])) continue; // unchanged
 
-            double* v = vals.data() + i * kFrameSize;
+            double* v = vals.data() + i * (size_t) len;
             if (upstream)
             {
-                fillOsc (*oscs[i], v, xs, vals.data() + (i - 1) * kFrameSize, in);
+                fillOsc (*oscs[i], v, xs, len, vals.data() + (i - 1) * (size_t) len, in);
                 inVersion[i] = version[i - 1];
             }
             else
-                fillOsc (*oscs[i], v, xs, nullptr, 0.0);
+                fillOsc (*oscs[i], v, xs, len, nullptr, 0.0);
+            if (len > kFrameSize)
+                decimator.process (v, len, lo.data() + i * kFrameSize, kFrameSize);
             changed = true;
             inFm[i] = in; valid[i] = 1; ++version[i];
         }
@@ -363,7 +382,7 @@ struct FrameRenderer
         {
             if (gF[i] == 0.0) continue;
             const double w = gF[i] / total;
-            const double* v = vals.data() + i * kFrameSize;
+            const double* v = len > kFrameSize ? lo.data() + i * kFrameSize : vals.data() + i * kFrameSize;
             for (int s = 0; s < kFrameSize; ++s) mix[s] += v[s] * w;
         }
         for (int s = 0; s < kFrameSize; ++s) frame[s] = (float) mix[s];
@@ -372,7 +391,8 @@ struct FrameRenderer
 } // namespace detail
 
 template <typename AbortFn>
-inline bool renderTable (const Recipe& recipe, float* out, AbortFn shouldAbort, int numFrames = kNumFrames)
+inline bool renderTable (const Recipe& recipe, float* out, AbortFn shouldAbort, int numFrames = kNumFrames,
+                         int oversample = kAntiAliasOff)
 {
     std::vector<const Osc*> oscs;
     for (auto& o : recipe) if (! o.mute) oscs.push_back (&o);
@@ -391,22 +411,23 @@ inline bool renderTable (const Recipe& recipe, float* out, AbortFn shouldAbort, 
             gain[(size_t) f * n + i] = feedAt (o.outStart, o.outEnd, o.outCurve, f, numFrames);
         }
     }
-    double xs[kFrameSize];
-    for (int s = 0; s < kFrameSize; ++s) xs[s] = (double) s / kFrameSize * kTwoPi;
+    const int len = kFrameSize * std::max (1, oversample);
+    std::vector<double> xs ((size_t) len);
+    for (int s = 0; s < len; ++s) xs[(size_t) s] = (double) s / len * kTwoPi;
 
     // Static FM: every oscillator is computed once and the rest is mixing, so one thread is plenty.
     // Morphing FM: frames are independent, so they are split across cores.
     const int threads = fmMorphs && n > 0 ? frameThreads (numFrames) : 1;
     return parallelFrames (numFrames, threads, shouldAbort, [&] (int from, int to, auto&& stop)
     {
-        detail::FrameRenderer fr (oscs, fm.data(), gain.data(), xs, out);
+        detail::FrameRenderer fr (oscs, fm.data(), gain.data(), xs.data(), out, len);
         for (int f = from; f < to && ! stop(); ++f) fr.render (f);
     });
 }
 
-inline bool renderTable (const Recipe& r, float* out, int numFrames = kNumFrames)
+inline bool renderTable (const Recipe& r, float* out, int numFrames = kNumFrames, int oversample = kAntiAliasOff)
 {
-    return renderTable (r, out, [] { return false; }, numFrames);
+    return renderTable (r, out, [] { return false; }, numFrames, oversample);
 }
 
 // The recipe the original app opens with
