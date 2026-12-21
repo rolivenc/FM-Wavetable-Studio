@@ -177,10 +177,10 @@ public:
 
         auto btn = [this] (juce::TextButton& b, const juce::String& tip, std::function<void()> fn)
         { b.setTooltip (tip); b.onClick = std::move (fn); addAndMakeVisible (b); };
-        btn (closeBtn, "Close the browser (Esc)", [this] { close(); });
-        btn (folderBtn, "Show the Recipes folder. Each subfolder becomes a pack.", [] { FmwsProcessor::recipeFolder().createDirectory(); FmwsProcessor::recipeFolder().startAsProcess(); });
-        btn (importBtn, "Copy recipes made with the original Serum FM Wavetable Studio into an 'Imported' pack", [this] { importOld(); });
-        btn (refreshBtn, "Rescan the Recipes folder", [this] { rescan(); });
+        btn (closeBtn, {}, [this] { close(); });
+        btn (folderBtn, "Each subfolder is a pack", [] { FmwsProcessor::recipeFolder().createDirectory(); FmwsProcessor::recipeFolder().startAsProcess(); });
+        btn (importBtn, "Import recipes from the original app", [this] { importOld(); });
+        btn (refreshBtn, {}, [this] { rescan(); });
 
         thumbs.onReady = [this] { list.repaint(); repaint (previewArea); };
         startTimerHz (4);

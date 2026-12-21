@@ -26,6 +26,15 @@ int main (int argc, char** argv)
         ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
         auto* mm = juce::MessageManager::getInstance(); for (int i = 0; i < 6; ++i) { juce::Thread::sleep (250); mm->runDispatchLoopUntil (50); }
     }
+    auto tip = juce::SystemStats::getEnvironmentVariable ("FMWS_TIP", {});
+    if (tip.isNotEmpty())
+    {   // draw one tooltip on its own, at 3x, to check its sizing
+        auto& lf = ed->getLookAndFeel();
+        auto b = lf.getTooltipBounds (tip, { 10, 10 }, { 0, 0, 800, 600 });
+        juce::Image ti (juce::Image::ARGB, b.getWidth() * 3 + 20, b.getHeight() * 3 + 20, true);
+        { juce::Graphics g (ti); g.fillAll (juce::Colours::magenta); g.addTransform (juce::AffineTransform::scale (3.0f).translated (10, 10)); lf.drawTooltip (g, tip, b.getWidth(), b.getHeight()); }
+        juce::File tf ("/tmp/tip.png"); tf.deleteFile(); juce::FileOutputStream ts (tf); juce::PNGImageFormat().writeImageToStream (ti, ts);
+    }
     auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.5f);
     juce::File out (argc > 1 ? argv[1] : "snapshot.png");
     out.deleteFile();

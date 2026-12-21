@@ -168,8 +168,9 @@ public:
 
     juce::Rectangle<int> getTooltipBounds (const juce::String& tip, juce::Point<int> pos, juce::Rectangle<int> parent) override
     {
-        juce::TextLayout tl; tl.createLayout (tipText (tip), 260.0f);
-        const int w = (int) tl.getWidth() + 16, h = (int) tl.getHeight() + 10;
+        juce::TextLayout tl; tl.createLayout (tipText (tip), 240.0f);
+        // round UP: a box even a fraction too narrow re-wraps to an extra line when drawn and clips
+        const int w = (int) std::ceil (tl.getWidth()) + 2 * tipPadX + 2, h = (int) std::ceil (tl.getHeight()) + 2 * tipPadY;
         return juce::Rectangle<int> (pos.x > parent.getCentreX() ? pos.x - (w + 12) : pos.x + 18,
                                      pos.y > parent.getCentreY() ? pos.y - (h + 6) : pos.y + 10, w, h).constrainedWithin (parent);
     }
@@ -178,9 +179,10 @@ public:
         auto r = juce::Rectangle<float> (0, 0, (float) w, (float) h);
         g.setColour (juce::Colour (0xf21a2024)); g.fillRoundedRectangle (r, 3.0f);
         g.setColour (theme::panelEdge); g.drawRoundedRectangle (r.reduced (0.5f), 3.0f, 1.0f);
-        juce::TextLayout tl; tl.createLayout (tipText (text), (float) w - 16.0f);
-        tl.draw (g, r.reduced (8.0f, 5.0f));
+        juce::TextLayout tl; tl.createLayout (tipText (text), (float) (w - 2 * tipPadX));
+        tl.draw (g, r.reduced ((float) tipPadX, (float) tipPadY));
     }
+    static constexpr int tipPadX = 9, tipPadY = 6;
     static juce::AttributedString tipText (const juce::String& t)
     {
         juce::AttributedString s; s.setJustification (juce::Justification::centredLeft);

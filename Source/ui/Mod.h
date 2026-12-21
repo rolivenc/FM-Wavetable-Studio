@@ -130,10 +130,9 @@ private:
                 r->amount.onFocusLost = apply;
                 r->bi.setClickingTogglesState (true);
                 r->bi.setToggleState (m.bipolar, juce::dontSendNotification);
-                r->bi.setTooltip ("Bipolar: modulate both ways around the knob (an LFO then swings above AND below)");
+                r->bi.setTooltip ("Bipolar");
                 r->bi.onClick = [this, r, s] { host->setBipolar (s, modTarget, r->bi.getToggleState()); if (slider) slider->repaint(); };
-                r->del.setTooltip ("Remove");
-                juce::Component::SafePointer<ValuePanel> safeSelf (this); // made out here: MSVC can't form it inside a nested lambda
+                                juce::Component::SafePointer<ValuePanel> safeSelf (this); // made out here: MSVC can't form it inside a nested lambda
                 r->del.onClick = [this, s, safeSelf]
                 {
                     host->remove (s, modTarget);
@@ -181,7 +180,7 @@ public:
     ModSourceChip (int src, const juce::String& text) : source (src), name (text)
     {
         setMouseCursor (juce::MouseCursor::DraggingHandCursor);
-        setTooltip ("Drag onto a knob (or the wave display) to modulate it with " + juce::String (modSourceName (src)));
+        setTooltip ("Drag onto a knob to modulate");
     }
     void paint (juce::Graphics& g) override
     {
@@ -472,7 +471,7 @@ class ModWheelView : public juce::Component, public juce::SettableTooltipClient
 public:
     std::function<float()> get;
     std::function<void (float)> set;
-    ModWheelView() { setTooltip ("Mod wheel - drag up/down (follows CC1 from your keyboard). Double-click to reset."); setMouseCursor (juce::MouseCursor::UpDownResizeCursor); }
+    ModWheelView() { setMouseCursor (juce::MouseCursor::UpDownResizeCursor); }
 
     void paint (juce::Graphics& g) override
     {

@@ -19,13 +19,11 @@ public:
 
     WavetableView()
     {
-        setTooltip ("Drag up/down (or use the frame bar) to scan the table. Drop ENV 2 / LFO / MOD WHEEL here to modulate WT POS.");
-        addAndMakeVisible (modeBtn);
+                addAndMakeVisible (modeBtn);
         modeBtn.setClickingTogglesState (true);
         modeBtn.setToggleState (true, juce::dontSendNotification);
         modeBtn.onClick = [this] { modeBtn.setButtonText (modeBtn.getToggleState() ? "3D" : "2D"); repaint(); };
-        modeBtn.setTooltip ("Switch 2D / 3D view");
-        modeBtn.getProperties().set ("lit", (int) theme::wave.getARGB());
+                modeBtn.getProperties().set ("lit", (int) theme::wave.getARGB());
     }
 
     void setBank (std::shared_ptr<const WavetableBank> b) { bank = std::move (b); repaint(); }
@@ -323,7 +321,7 @@ public:
 
     DragToSerum()
     {
-        setTooltip ("Drag onto a Serum 2 oscillator: 256 frames x 2048, loads with no setup. Click to save the WAV and show it.");
+        setTooltip ("Drag into Serum, or click to save the WAV");
         setMouseCursor (juce::MouseCursor::DraggingHandCursor);
     }
 

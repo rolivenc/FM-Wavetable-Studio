@@ -18,7 +18,7 @@ public:
     CurveDrag()
     {
         setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
-        setTooltip ("Drag up/down to bend the morph from START to END. Double-click = linear, right-click for all curves (incl. Blip).");
+        setTooltip ("Drag to bend the curve");
     }
 
     // bend order, most "slow start" (bulges down) to most "fast start" (bulges up)
@@ -103,8 +103,7 @@ public:
         }
         jassert (shapeOrder.size() == kNumShapes); // every shape listed exactly once
         shapeBox.onChange = [this] { set (ids::shape, shapeBox.getSelectedId() - 1, "Shape"); };
-        shapeBox.setTooltip ("Waveshape");
-        for (auto* b : { &prevShape, &nextShape }) { addAndMakeVisible (b); b->setTooltip ("Previous / next shape"); }
+                for (auto* b : { &prevShape, &nextShape }) { addAndMakeVisible (b); }
         prevShape.onClick = [this] { stepShape (-1); };
         nextShape.onClick = [this] { stepShape (1); };
         addAndMakeVisible (shapePreview);
@@ -117,7 +116,7 @@ public:
             b->setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff3d5a2a));
             b->getProperties().set ("lit", (int) theme::green.getARGB());
             b->onClick = [this, p] { set (ids::power, p, "Level"); };
-            b->setTooltip ("Divide this oscillator by " + juce::String (std::pow (10, p), 0) + ". Tiny levels are what make the FM chain sing.");
+            b->setTooltip ("Level / " + juce::String (std::pow (10, p), 0));
             addAndMakeVisible (b);
         }
 
@@ -132,8 +131,7 @@ public:
         harmonic.setMouseDragSensitivity (500);
         harmonic.setVelocityBasedMode (false);
         harmonic.setDoubleClickReturnValue (true, 1);
-        harmonic.setTooltip ("Harmonic (frequency multiple). Drag, scroll or right-click to type.");
-        harmonic.onDragStart = [this] { undo.beginNewTransaction ("Harmonic"); };
+                harmonic.onDragStart = [this] { undo.beginNewTransaction ("Harmonic"); };
         harmonic.onValueChange = [this] { setNoTx (ids::harmonic, (int) harmonic.getValue() - 1); };
         harmonic.updateText();
         addAndMakeVisible (harmonic);
@@ -141,13 +139,10 @@ public:
         for (auto* t : { &invertBtn, &muteBtn }) { t->setClickingTogglesState (true); addAndMakeVisible (t); }
         invertBtn.onClick = [this] { set (ids::invert, invertBtn.getToggleState(), "Invert"); };
         muteBtn.onClick   = [this] { set (ids::mute, muteBtn.getToggleState(), "Mute"); };
-        invertBtn.setTooltip ("Phase invert"); muteBtn.setTooltip ("Mute this oscillator (keeps its settings)");
+        invertBtn.setTooltip ("Phase invert");
 
         setupFeed (fm,  juce::String::fromUTF8 ("FM \xe2\x96\xbc NEXT"), theme::fm, ids::fmStart, ids::fmEnd, ids::fmCurve, ids::linkFm);
         setupFeed (out, "OUTPUT", theme::out, ids::outStart, ids::outEnd, ids::outCurve, ids::linkOut);
-        fm.tip  = "How hard this oscillator phase-modulates the one below it, from frame 1 (START) to frame 256 (END). Right-click to type.";
-        out.tip = "How much of this oscillator is heard, from frame 1 (START) to frame 256 (END). Right-click to type.";
-        for (auto* f : { &fm, &out }) { f->start.setTooltip (f->tip); f->end.setTooltip (f->tip); }
     }
 
     ~OscEditor() override { recipe.removeListener (this); }
@@ -259,7 +254,7 @@ private:
         f.link.setClickingTogglesState (true);
         f.link.setColour (juce::TextButton::buttonOnColourId, c.withAlpha (0.35f));
         f.link.getProperties().set ("lit", (int) c.getARGB());
-        f.link.setTooltip ("Link: START and END move together (no morph across the table)");
+        f.link.setTooltip ("Lock START and END together");
         f.link.onClick = [this, &f]
         {
             auto n = node(); if (! n.isValid()) return;

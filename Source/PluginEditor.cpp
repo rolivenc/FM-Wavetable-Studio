@@ -8,7 +8,7 @@ using APVTS = juce::AudioProcessorValueTreeState;
 class TitleButton : public juce::Button
 {
 public:
-    TitleButton() : juce::Button ("FM WAVETABLE STUDIO") { setTooltip ("About FM Wavetable Studio"); setMouseCursor (juce::MouseCursor::PointingHandCursor); }
+    TitleButton() : juce::Button ("FM WAVETABLE STUDIO") { setMouseCursor (juce::MouseCursor::PointingHandCursor); }
     void paintButton (juce::Graphics& g, bool over, bool) override
     {
         g.setFont (theme::label (18.0f));
@@ -49,7 +49,7 @@ class RecipeNameButton : public juce::Button
 {
 public:
     juce::String text;
-    RecipeNameButton() : juce::Button ("recipe") { setTooltip ("Browse recipes"); }
+    RecipeNameButton() : juce::Button ("recipe") {}
     void paintButton (juce::Graphics& g, bool over, bool down) override
     {
         auto r = getLocalBounds().toFloat().reduced (0.5f);
@@ -121,7 +121,7 @@ public:
         nameBtn.text = proc.recipeName();
         nameBtn.onClick = [this] { browser.isVisible() ? browser.close() : browser.open(); };
         addAndMakeVisible (nameBtn);
-        for (auto* b : { &prevRecipe, &nextRecipe }) { b->setTooltip ("Previous / next recipe"); addAndMakeVisible (b); }
+        for (auto* b : { &prevRecipe, &nextRecipe }) { addAndMakeVisible (b); }
         prevRecipe.onClick = [this] { browser.step (-1); select (0); };
         nextRecipe.onClick = [this] { browser.step (1); select (0); };
 
@@ -130,14 +130,14 @@ public:
 
         auto btn = [this] (juce::TextButton& b, const juce::String& tip, std::function<void()> fn)
         { b.setTooltip (tip); b.onClick = std::move (fn); addAndMakeVisible (b); };
-        btn (undoBtn, "Undo (Cmd+Z)", [this] { proc.recipeUndo.undo(); });
-        btn (redoBtn, "Redo (Cmd+Shift+Z)", [this] { proc.recipeUndo.redo(); });
+        btn (undoBtn, "Undo", [this] { proc.recipeUndo.undo(); });
+        btn (redoBtn, "Redo", [this] { proc.recipeUndo.redo(); });
         openBtn.onClick = [this] { openRecipe(); }; // in MENU now; the browser replaces it in the header
-        btn (saveBtn, "Save this recipe (.xml, same format as the original app)", [this] { saveRecipe(); });
-        btn (randBtn, "Randomize the recipe", [this] { randomize(); });
-        btn (keysBtn, "Show / hide the on-screen keyboard", [this] { if (onToggleKeys) onToggleKeys (keysBtn.getToggleState()); });
+        btn (saveBtn, {}, [this] { saveRecipe(); });
+        btn (randBtn, "Random recipe", [this] { randomize(); });
+        btn (keysBtn, {}, [this] { if (onToggleKeys) onToggleKeys (keysBtn.getToggleState()); });
         keysBtn.setClickingTogglesState (true);
-        btn (menuBtn, "Init, export options, folders, about", [this] { showMenu(); });
+        btn (menuBtn, {}, [this] { showMenu(); });
 
         dragTile.makeFile = [this] { return proc.exportWavetable(); };
         dragTile.onClick = [] (const juce::File& f) { f.revealToUser(); };
@@ -162,11 +162,11 @@ public:
             recipe.moveChild (from, to, &proc.recipeUndo);
             select (to);
         };
-        btn (addBtn, "Add a sine ABOVE the selected oscillator (raise its FM to bend the one below)", [this] { addOsc(); });
-        btn (dupBtn, "Duplicate (Cmd+D)", [this] { dupOsc(); });
-        btn (delBtn, "Delete", [this] { delOsc(); });
-        btn (upBtn, "Move up", [this] { moveSel (-1); });
-        btn (downBtn, "Move down", [this] { moveSel (1); });
+        btn (addBtn, "Add oscillator above", [this] { addOsc(); });
+        btn (dupBtn, {}, [this] { dupOsc(); });
+        btn (delBtn, {}, [this] { delOsc(); });
+        btn (upBtn, {}, [this] { moveSel (-1); });
+        btn (downBtn, {}, [this] { moveSel (1); });
 
         // ---- wave display ----
         addAndMakeVisible (tableView);
@@ -202,8 +202,8 @@ public:
         shapeAtt = std::make_unique<APVTS::ComboBoxAttachment> (proc.apvts, "lfoshape", lfoShape);
         addAndMakeVisible (lfoShape);
 
-        toggle (lfoSync, "lfosync", "Sync the LFO to the host tempo");
-        toggle (lfoRetrig, "lforetrig", "Restart the LFO on every note");
+        toggle (lfoSync, "lfosync", {});
+        toggle (lfoRetrig, "lforetrig", "Restart on each note");
         lfoSync.onStateChange = [this] { updateRateKnob(); };
 
         mwView.get = [this] { return proc.getModWheel(); };
@@ -400,8 +400,7 @@ private:
     void knob (ModKnob& k, const juce::String& id)
     {
         k.setColour (juce::Slider::rotarySliderFillColourId, theme::stripText);
-        k.setTooltip (proc.apvts.getParameter (id)->getName (64) + "  (right-click to type)");
-        k.title = proc.apvts.getParameter (id)->getName (64).toUpperCase();
+                k.title = proc.apvts.getParameter (id)->getName (64).toUpperCase();
         atts.push_back (std::make_unique<APVTS::SliderAttachment> (proc.apvts, id, k));
         addAndMakeVisible (k);
     }
