@@ -38,7 +38,9 @@ rendered by the original C# code.
 - A frame where every OUTPUT is at 0 used to produce NaN (a corrupt table). It's now silence.
 - **Anti-aliased tables** (MENU > Anti-aliasing, default 16x). The original sampled every cycle straight at
   2048 points, so FM sidebands and sharp edges above the frame's Nyquist folded back as inharmonic noise.
-  Now each cycle is evaluated at 2048 x oversample points, transformed, and only harmonics 0..1023 are kept.
+  Now each cycle is evaluated at 2048 x oversample points, transformed, and only harmonics 0..1023 are kept,
+  with the top ones faded out (Lanczos sigma) so squares and saws stay sharp and flat instead of ringing
+  (about 1% edge overshoot instead of the ~18% a hard cutoff gives).
   On an FM-heavy patch that takes the fold-back from about -1 dB (mostly noise) to about -26 dB at 16x and
   about -38 dB at 64x. While you drag a knob you hear/see the instant original-quality table, and the clean one
   replaces it a moment later. Each oscillator is band-limited once when it changes, so recipes with static FM

@@ -329,13 +329,13 @@ int main()
         };
         std::vector<float> ref (table.size()), t1 (table.size()), t16 (table.size()), t16p (table.size());
 
-        // a plain sine has nothing to alias: band-limiting must leave it alone
+        // a plain sine has nothing to alias: band-limiting must leave it (practically) alone
         {
             Osc o; o.harmonic = 4; o.outStart = o.outEnd = 255;
             renderTable ({ o }, t1.data(), kNumFrames, 1);
             renderTable ({ o }, t16.data(), kNumFrames, 16);
             double d = 0; for (size_t i = 0; i < t1.size(); ++i) d = std::max (d, (double) std::abs (t1[i] - t16[i]));
-            CHECK (d < 1e-5, "anti-alias changed a pure sine: %g", d);
+            CHECK (d < 1e-4, "anti-alias changed a pure sine: %g", d); // only the sigma roll-off: sinc(4/1024) = 0.99997
         }
 
         // sine -> saw FM: at 1x almost all of it is fold-back; 16x must get close to a 128x reference
@@ -376,7 +376,26 @@ int main()
             renderTable (r, t16.data(), kNumFrames, 16);
             for (auto v : t16) { CHECK (std::isfinite (v), "band-limited NaN"); pk = std::max (pk, std::abs (v)); }
         }
-        CHECK (pk < 1.3f, "band-limited overshoot too large: %g", pk);
+        CHECK (pk < 1.05f, "band-limited overshoot too large: %g", pk);
+
+        // basic shapes stay clean: a square must not ring (Gibbs) or ripple on its flat parts
+        for (int shape : { 2, 3 }) // 2 = square, 3 = saw
+        {
+            Osc o; o.shape = (uint8_t) shape; o.outStart = o.outEnd = 255;
+            renderTable ({ o }, t1.data(), 1, 1);
+            renderTable ({ o }, t16.data(), 1, 16);
+            float over = 0, ripple = 0;
+            for (int i = 0; i < kFrameSize; ++i)
+            {
+                over = std::max (over, std::abs (t16[(size_t) i]) - 1.0f);
+                // away from the jumps (within 24 samples of i = 0, 1024, 2048) the clean table must match the plain one
+                const int d = std::min ({ i, std::abs (i - kFrameSize / 2), kFrameSize - i });
+                if (d >= 24) ripple = std::max (ripple, std::abs (t16[(size_t) i] - t1[(size_t) i]));
+            }
+            CHECK (over < 0.02f, "shape %d overshoots its edges by %g", shape, over);
+            CHECK (ripple < 0.002f, "shape %d ripples on its flat/straight parts: %g", shape, ripple);
+            std::printf ("anti-alias: shape %d edge overshoot %.4f, flat-part ripple %.5f\n", shape, over, ripple);
+        }
     }
 
     std::printf (failures == 0 ? "ALL TESTS PASSED\n" : "%d FAILURE(S)\n", failures);
