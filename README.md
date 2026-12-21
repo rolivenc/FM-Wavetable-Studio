@@ -10,10 +10,10 @@ rendered by the original C# code.
 - **Oscillator stack:** each oscillator phase-modulates the one below it (FM → NEXT OSC), and
   each can also be heard (OUTPUT). Both amounts morph from Start (frame 1) to End (frame 256)
   along one of 10 curves.
-- **36 waveshapes × level 1 / /10 / /100 / /1k / /10k**, harmonic ×1–256, invert, mute.
+- **56 waveshapes** (the original 36 plus 20 Soundkiller shapes) **× level 1 / /10 / /100 / /1k / /10k**, harmonic ×1–256, invert, mute.
 - **Play it while you build it:** a polyphonic preview synth (MIDI from your DAW, or the on-screen
-  keys). It's band-limited per note, so high notes don't alias. Use POSITION, ADSR, glide, mono
-  and voices to audition the table.
+  keys). It's band-limited per note, so high notes don't alias. Use WT POS, the ADSR, LEVEL and PITCH
+  to audition the table (16 voices).
 - **DRAG TO SERUM:** drag the tile onto a Serum 2 oscillator. The WAV is 32-bit float with 2048-sample
   frames and Xfer's `clm` marker, so Serum loads it with no import settings. Click the tile instead
   to save the WAV and show it in Explorer/Finder.
@@ -29,7 +29,10 @@ rendered by the original C# code.
 - 2D / 3D wave display: drag on it or on the frame bar to scan. A white dot shows where playing notes are.
 - Undo/redo, randomize, and recipes saved as `.xml` in the **original app's format** (old recipes
   from `~/Serum Wavetable Recipes` open here, and new ones open in the old app).
-- Files go to `Documents/Soundkiller/FM Wavetable Studio/{Wavetables,Recipes}`.
+- Files go to `Documents/SoundKiller/FM WT Studio/{Wavetables,Recipes}`.
+- **Fast:** a typical edit re-renders in about a millisecond. Oscillators are only recomputed when their
+  FM input changes, unchanged frames are reused, and morphing tables are split across CPU cores.
+  `FMWSTests` prints the timings for your machine.
 
 ## Fixes over the original
 - A frame where every OUTPUT is at 0 used to produce NaN (a corrupt table). It's now silence.

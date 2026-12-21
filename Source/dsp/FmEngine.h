@@ -6,10 +6,13 @@
 // Pure C++ (no JUCE) so it can be unit tested on its own.
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
-#include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 #include "ShapesSK.h"
 
@@ -100,65 +103,75 @@ inline const char* curveName (int c)
 // ---------------------------------------------------------------------------
 inline double sanitize (double v) { return (v <= 1.0 && v >= -1.0) ? v : 0.0; }
 inline double sgn (double v)      { return (v > 0) - (v < 0); }
+inline double sq (double v)       { return v * v; }
+inline double pow11 (double v)    { const double v2 = v * v, v4 = v2 * v2, v8 = v4 * v4; return v8 * v2 * v; }
+inline double pow13 (double v)    { const double v2 = v * v, v4 = v2 * v2, v8 = v4 * v4; return v8 * v4 * v; }
 
-inline double shapeRaw (int type, double x); // fwd
-
+// matches C#: x>=0 ? x % 2pi : 2pi + x % 2pi  (C# % keeps the dividend's sign, like fmod)
 inline double wrapPhase (double x)
 {
-    // matches C#: x>=0 ? x % 2pi : 2pi + x % 2pi  (C# % keeps the dividend's sign, like fmod)
+    if (x >= 0 && x < kTwoPi) return x; // most calls: no fmod needed
     return x >= 0 ? std::fmod (x, kTwoPi) : kTwoPi + std::fmod (x, kTwoPi);
 }
+// fmod (y, 2pi) for y in [0, 4pi): one subtraction, bit-identical (Sterbenz)
+inline double wrapOnce (double y) { return y >= kTwoPi ? y - kTwoPi : y; }
 
 inline double shapeRaw (int type, double x)
 {
+    static const double kHalfPow[4] = { std::pow (0.5, 1.0 / 2.0), std::pow (0.5, 1.0 / 3.0), 0.25, 0.125 }; // phase offsets of the "pos Tri" shapes
     x = wrapPhase (x);
     double r = 0;
     switch (type)
     {
         case 0:  r = std::sin (x); break;
-        case 1:  x = std::fmod (x + kPi / 2, kTwoPi); r = (std::abs (x / kPi - 1) - .5) * -2; break;
+        case 1:  x = wrapOnce (x + kPi / 2); r = (std::abs (x / kPi - 1) - .5) * -2; break;
         case 2:  r = x < kPi ? 1 : -1; break;
-        case 3:  x = std::fmod (x + kPi, kTwoPi); r = x / kPi - 1; break;
-        case 4:  r = (std::sin (x) * .8366 + std::sin (2 * x) * .0817 + std::sin (3 * x) * .05229 + std::sin (4 * x) * .02941) * 1.26; break;
-        case 5:  x = std::fmod (x + kPi, kTwoPi); r = std::sin (.5 * x - kPi / 2); break;
-        case 6:  x = std::fmod (x + kPi, kTwoPi); r = std::pow (x / kPi - 1, 11); break;
-        case 7:  r = x < kPi ? 1 : -1; r *= std::pow ((-(std::fmod (x, kPi)) / kPi / 2 + .5) * 2, 11); break;
-        case 8:  r = std::pow (std::abs (std::sin (x)), 2) * sgn (std::sin (x)); break;
-        case 9:  r = std::pow (std::sin (x), 3); break;
+        case 3:  x = wrapOnce (x + kPi); r = x / kPi - 1; break;
+        case 4:
+        {   // sin(kx) from one sin/cos pair instead of four sin calls
+            const double s = std::sin (x), c = std::cos (x), s2 = 2 * s * c, c2 = 1 - 2 * s * s;
+            r = (s * .8366 + s2 * .0817 + (3 * s - 4 * s * s * s) * .05229 + 2 * s2 * c2 * .02941) * 1.26;
+            break;
+        }
+        case 5:  x = wrapOnce (x + kPi); r = std::sin (.5 * x - kPi / 2); break;
+        case 6:  x = wrapOnce (x + kPi); r = pow11 (x / kPi - 1); break;
+        case 7:  r = x < kPi ? 1 : -1; r *= pow11 ((-(x < kPi ? x : x - kPi) / kPi / 2 + .5) * 2); break;
+        case 8:  { const double s = std::sin (x); r = s * s * sgn (s); break; }
+        case 9:  { const double s = std::sin (x); r = s * s * s; break; }
         case 10: r = x < kPi / 10 ? 1 : -1; break;
-        case 11: r = (std::sin (x) + std::sin (2 * x) + std::sin (4 * x)) * .445; break;
+        case 11: { const double s = std::sin (x), c = std::cos (x), s2 = 2 * s * c, c2 = 1 - 2 * s * s; r = (s + s2 + 2 * s2 * c2) * .445; break; }
         case 12: r = (sgn (std::sin (x)) + sgn (std::sin (x * 2)) + sgn (std::sin (x * 4))) * (1.0 / 3); break;
         case 13:
-            x = std::fmod (x + kPi, kTwoPi);
+            x = wrapOnce (x + kPi);
             r = (((std::floor (x / kPi / 2) - x / kPi / 2) + .5)
                + ((std::floor (x / kPi) - x / kPi) + .5)
                + ((std::floor (2 * x / kPi) - 2 * x / kPi) + .5)) * (2.0 / 3);
             break;
         case 14: r = (shapeRaw (10, x) + shapeRaw (10, x * 2) + shapeRaw (10, x * 4)) * (1.0 / 3); break;
-        case 15: { double s = std::sin (x); r = sanitize (std::pow (std::abs (s), 0.5) * (s / std::abs (s))); break; }
-        case 16: { double s = std::sin (x); r = sanitize (std::pow (std::abs (s), 1.0 / 3) * (s / std::abs (s))); break; }
+        case 15: { double s = std::sin (x); r = sanitize (std::sqrt (std::abs (s)) * (s / std::abs (s))); break; }
+        case 16: { double s = std::sin (x); r = sanitize (std::cbrt (std::abs (s)) * (s / std::abs (s))); break; }
         case 17: r = std::sin (std::floor (x * 8 / kPi) * kPi / 8.0); break;
-        case 18: x = std::fmod (x + kPi, kTwoPi); r = (std::floor (x * 8 / kPi) * kPi / 8.0) / kPi - 1; break;
+        case 18: x = wrapOnce (x + kPi); r = (std::floor (x * 8 / kPi) * kPi / 8.0) / kPi - 1; break;
         case 19: r = (shapeRaw (1, x) + shapeRaw (1, x * 2) + shapeRaw (1, x * 4)) * (1.0 / 3); break;
-        case 20: r = std::pow (std::sin (x / 2), 13.0); break;
-        case 21: r = std::pow (std::sin ((std::floor (x * 8 / kPi) * kPi / 8.0) / 2), 13.0); break;
+        case 20: r = pow13 (std::sin (x / 2)); break;
+        case 21: r = pow13 (std::sin ((std::floor (x * 8 / kPi) * kPi / 8.0) / 2)); break;
         case 22: r = std::sin (std::floor (x * 4 / kPi) * kPi / 4.0); break;
         case 23: r = std::sin (std::floor (x * 3 / kPi) * kPi / 3.0); break;
-        case 24: x = std::fmod (x + kPi / 2, kTwoPi); r = (std::abs ((std::floor (x * 8 / kPi) * kPi / 8.0) / kPi - 1) - .5) * -2; break;
-        case 25: x = std::fmod (x + kPi / 2, kTwoPi); r = (std::abs ((std::floor (x * 4 / kPi) * kPi / 4.0) / kPi - 1) - .5) * -2; break;
-        case 26: x = std::fmod (x + kPi / 2, kTwoPi); r = (std::abs ((std::floor (x * 3 / kPi) * kPi / 3.0) / kPi - 1) - .5) * -2; break;
-        case 27: r = std::pow (std::abs (shapeRaw (1, x)), 2);       if (x > kPi) r = -r; break;
-        case 28: r = std::pow (std::abs (shapeRaw (1, x)), 3);       if (x > kPi) r = -r; break;
-        case 29: r = std::pow (std::abs (shapeRaw (1, x)), 0.5);     if (x > kPi) r = -r; break;
-        case 30: r = std::pow (std::abs (shapeRaw (1, x)), 1.0 / 3); if (x > kPi) r = -r; break;
-        case 31: x = std::fmod (x + kPi * std::pow (0.5, 1.0 / 2.0) - kPi / 2, kTwoPi); r = (std::pow ((shapeRaw (1, x) + 1) / 2.0, 2) - 0.5) * 2; break;
-        case 32: x = std::fmod (x + kPi * std::pow (0.5, 1.0 / 3.0) - kPi / 2, kTwoPi); r = (std::pow ((shapeRaw (1, x) + 1) / 2.0, 3) - 0.5) * 2; break;
-        case 33: x = std::fmod (x + kPi * std::pow (0.5, 2.0) - kPi / 2, kTwoPi);       r = (std::pow ((shapeRaw (1, x) + 1) / 2.0, 0.5) - 0.5) * 2; break;
-        case 34: x = std::fmod (x + kPi * std::pow (0.5, 3.0) - kPi / 2, kTwoPi);       r = (std::pow ((shapeRaw (1, x) + 1) / 2.0, 1.0 / 3.0) - 0.5) * 2; break;
+        case 24: x = wrapOnce (x + kPi / 2); r = (std::abs ((std::floor (x * 8 / kPi) * kPi / 8.0) / kPi - 1) - .5) * -2; break;
+        case 25: x = wrapOnce (x + kPi / 2); r = (std::abs ((std::floor (x * 4 / kPi) * kPi / 4.0) / kPi - 1) - .5) * -2; break;
+        case 26: x = wrapOnce (x + kPi / 2); r = (std::abs ((std::floor (x * 3 / kPi) * kPi / 3.0) / kPi - 1) - .5) * -2; break;
+        case 27: r = sq (shapeRaw (1, x));                            if (x > kPi) r = -r; break;
+        case 28: { const double a = std::abs (shapeRaw (1, x)); r = a * a * a; }      if (x > kPi) r = -r; break;
+        case 29: r = std::sqrt (std::abs (shapeRaw (1, x)));          if (x > kPi) r = -r; break;
+        case 30: r = std::cbrt (std::abs (shapeRaw (1, x)));        if (x > kPi) r = -r; break;
+        case 31: x = std::fmod (x + kPi * kHalfPow[0] - kPi / 2, kTwoPi); r = (sq ((shapeRaw (1, x) + 1) / 2.0) - 0.5) * 2; break;
+        case 32: { x = std::fmod (x + kPi * kHalfPow[1] - kPi / 2, kTwoPi); const double a = (shapeRaw (1, x) + 1) / 2.0; r = (a * a * a - 0.5) * 2; break; }
+        case 33: x = std::fmod (x + kPi * kHalfPow[2] - kPi / 2, kTwoPi); r = (std::sqrt ((shapeRaw (1, x) + 1) / 2.0) - 0.5) * 2; break;
+        case 34: x = std::fmod (x + kPi * kHalfPow[3] - kPi / 2, kTwoPi); r = (std::cbrt ((shapeRaw (1, x) + 1) / 2.0) - 0.5) * 2; break;
         case 35:
         {
             double a = x / kPi - 1, b = -sgn (a);
-            r = std::pow (1 - std::pow (std::abs (a), 0.5), 2);
+            r = sq (1 - std::sqrt (std::abs (a)));
             r = r * b - b;
             break;
         }
@@ -176,6 +189,38 @@ inline double oscValue (int shape, int power, double x, bool invert)
     if (! std::isfinite (r)) r = 0;
     return invert ? -r : r;
 }
+
+// One loop per shape, with the shape fixed at compile time so the switch is resolved outside the loop.
+// fill (v, xs, h, prev, fmIn): v[s] = oscValue (shape, power, xs[s] * h + prev[s] * fmIn * kFmIndex, invert)
+namespace detail
+{
+template <int Shape>
+inline void fillShape (double* v, const double* xs, double h, const double* prev, double in, double div, bool invert)
+{
+    for (int s = 0; s < kFrameSize; ++s)
+    {
+        const double x = prev != nullptr ? xs[s] * h + prev[s] * in * kFmIndex : xs[s] * h;
+        double r = shapeRaw (Shape, x) / div;
+        if (! std::isfinite (r)) r = 0;
+        v[s] = invert ? -r : r;
+    }
+}
+
+using FillFn = void (*) (double*, const double*, double, const double*, double, double, bool);
+
+template <int... S>
+constexpr std::array<FillFn, sizeof... (S)> makeFillTable (std::integer_sequence<int, S...>) { return { &fillShape<S>... }; }
+
+inline void fillOsc (const Osc& o, double* v, const double* xs, const double* prev, double in)
+{
+    static constexpr auto table = makeFillTable (std::make_integer_sequence<int, kNumShapes>{});
+    static const double div[kNumPowers] = { 1.0, 10.0, 100.0, 1000.0, 10000.0 };
+    const double d = div[o.power < kNumPowers ? o.power : 0];
+    const double h = o.harmonic + 1;
+    if (o.shape < kNumShapes) table[o.shape] (v, xs, h, prev, in, d, o.phaseInvert);
+    else for (int s = 0; s < kFrameSize; ++s) v[s] = 0.0; // out-of-range shape renders silence
+}
+} // namespace detail
 
 // Morph curves - identical to getFeed() in the original
 inline double curveProgress (int curve, double p)
@@ -199,61 +244,164 @@ inline double curveProgress (int curve, double p)
 
 inline double feedAt (int start, int end, int curve, int frame, int numFrames = kNumFrames)
 {
+    if (start == end) return start / 255.0; // a*(1-p) + a*p wobbles in the last bit; keep it exactly constant so frames can be reused
     double p = numFrames > 1 ? (double) frame / (double) (numFrames - 1) : 0.0;
     p = curveProgress (curve, p);
     return (start / 255.0) * (1 - p) + (end / 255.0) * p;
 }
 
 // ---------------------------------------------------------------------------
-// Table renderer. out must hold numFrames * kFrameSize floats.
-// shouldAbort is polled once per frame so a newer edit can cancel a stale render.
+// Splits [0, numFrames) into contiguous blocks, one per thread, and runs body (from, to, stop) on each.
+// stop() is polled once per frame. shouldAbort is only ever called on the calling thread.
 // ---------------------------------------------------------------------------
+inline int frameThreads (int numFrames)
+{
+    const int hw = (int) std::max (1u, std::thread::hardware_concurrency());
+    return std::max (1, std::min (hw, numFrames / 16));
+}
+
+template <typename AbortFn, typename Body>
+inline bool parallelFrames (int numFrames, int numThreads, AbortFn& shouldAbort, Body&& body)
+{
+    std::atomic<bool> aborted { false };
+    auto pollCaller = [&] { if (! aborted && shouldAbort()) aborted = true; return aborted.load(); };
+    auto pollWorker = [&] { return aborted.load (std::memory_order_relaxed); };
+
+    if (numThreads <= 1) { body (0, numFrames, pollCaller); return ! aborted; }
+
+    const int per = (numFrames + numThreads - 1) / numThreads;
+    std::atomic<int> running { numThreads - 1 };
+    std::vector<std::thread> workers;
+    for (int t = 1; t < numThreads; ++t)
+        workers.emplace_back ([&, t] { body (t * per, std::min (numFrames, (t + 1) * per), pollWorker); --running; });
+    body (0, std::min (numFrames, per), pollCaller);
+    while (running.load() > 0) { pollCaller(); std::this_thread::yield(); } // a newer edit still cancels quickly
+    for (auto& w : workers) w.join();
+    return ! aborted;
+}
+
+// ---------------------------------------------------------------------------
+// Table renderer. out must hold numFrames * kFrameSize floats.
+// shouldAbort is polled once per frame (on the calling thread only) so a newer edit can cancel a stale render.
+//
+// Same result as the original sample-by-sample loop, but:
+//  * each oscillator is rendered as a whole 2048-sample buffer and kept between frames; it is only
+//    recomputed when its own FM input changed (an oscillator with no FM input never changes at all),
+//    so recipes that only morph output levels compute every oscillator once instead of 256 times
+//  * oscillators that are silent this frame and feed nothing audible are skipped
+//  * frames are split across CPU cores when the FM amounts morph
+// ---------------------------------------------------------------------------
+namespace detail
+{
+struct FrameRenderer
+{
+    const std::vector<const Osc*>& oscs;
+    const double* fm;    // [frame * N + i]
+    const double* gain;  // [frame * N + i]
+    const double* xs;    // phase of each sample, 0..2pi
+    float* out;
+
+    // per-oscillator cache: the buffer and the FM input it was rendered with
+    std::vector<double> vals;
+    std::vector<double> inFm;
+    std::vector<uint32_t> version, inVersion;
+    std::vector<char> valid, needed;
+    int lastFrame = -1;
+
+    FrameRenderer (const std::vector<const Osc*>& o, const double* f, const double* g, const double* x, float* dst)
+        : oscs (o), fm (f), gain (g), xs (x), out (dst),
+          vals (o.size() * kFrameSize), inFm (o.size(), 0.0), version (o.size(), 0), inVersion (o.size(), 0),
+          valid (o.size(), 0), needed (o.size(), 0) {}
+
+    void render (int f)
+    {
+        const size_t n = oscs.size();
+        const double* fmF = fm + (size_t) f * n;
+        const double* gF  = gain + (size_t) f * n;
+        float* frame = out + (size_t) f * kFrameSize;
+
+        double total = 0;
+        for (size_t i = 0; i < n; ++i) total += gF[i];
+        if (total <= 0.0) { std::fill (frame, frame + kFrameSize, 0.0f); lastFrame = -1; return; } // fix: original divided by zero here
+
+        // which oscillators matter this frame (audible, or feeding one that is)
+        bool changed = false;
+        for (size_t i = n; i-- > 0;)
+            needed[i] = gF[i] != 0.0 || (i + 1 < n && needed[i + 1] && fmF[i] != 0.0);
+
+        for (size_t i = 0; i < n; ++i)
+        {
+            if (! needed[i]) continue;
+            const double in = i > 0 ? fmF[i - 1] : 0.0;
+            const bool upstream = in != 0.0;
+            if (valid[i] && inFm[i] == in && (! upstream || inVersion[i] == version[i - 1])) continue; // unchanged
+
+            double* v = vals.data() + i * kFrameSize;
+            if (upstream)
+            {
+                fillOsc (*oscs[i], v, xs, vals.data() + (i - 1) * kFrameSize, in);
+                inVersion[i] = version[i - 1];
+            }
+            else
+                fillOsc (*oscs[i], v, xs, nullptr, 0.0);
+            changed = true;
+            inFm[i] = in; valid[i] = 1; ++version[i];
+        }
+
+        // nothing recomputed and the same levels as the frame before -> same frame
+        if (! changed && lastFrame >= 0 && std::equal (gF, gF + n, gain + (size_t) lastFrame * n))
+        {
+            std::copy_n (out + (size_t) lastFrame * kFrameSize, kFrameSize, frame);
+            lastFrame = f;
+            return;
+        }
+        lastFrame = f;
+
+        // mix in the original order so the sum is bit-identical
+        double mix[kFrameSize] = {};
+        for (size_t i = 0; i < n; ++i)
+        {
+            if (gF[i] == 0.0) continue;
+            const double w = gF[i] / total;
+            const double* v = vals.data() + i * kFrameSize;
+            for (int s = 0; s < kFrameSize; ++s) mix[s] += v[s] * w;
+        }
+        for (int s = 0; s < kFrameSize; ++s) frame[s] = (float) mix[s];
+    }
+};
+} // namespace detail
+
 template <typename AbortFn>
 inline bool renderTable (const Recipe& recipe, float* out, AbortFn shouldAbort, int numFrames = kNumFrames)
 {
     std::vector<const Osc*> oscs;
     for (auto& o : recipe) if (! o.mute) oscs.push_back (&o);
+    const size_t n = oscs.size();
 
-    std::vector<double> fm (oscs.size()), outGain (oscs.size());
-    std::vector<int> harm (oscs.size());
-    for (size_t i = 0; i < oscs.size(); ++i) harm[i] = oscs[i]->harmonic + 1;
-
-    for (int f = 0; f < numFrames; ++f)
+    // feeds for every frame up front (cheap) so frames can be rendered in any order
+    std::vector<double> fm ((size_t) numFrames * n), gain ((size_t) numFrames * n);
+    bool fmMorphs = false;
+    for (size_t i = 0; i < n; ++i)
     {
-        if (shouldAbort()) return false;
-        float* frame = out + (size_t) f * kFrameSize;
-
-        double total = 0;
-        for (size_t i = 0; i < oscs.size(); ++i)
+        const Osc& o = *oscs[i];
+        fmMorphs |= o.fmStart != o.fmEnd;
+        for (int f = 0; f < numFrames; ++f)
         {
-            auto& o = *oscs[i];
-            fm[i]      = feedAt (o.fmStart,  o.fmEnd,  o.fmCurve,  f, numFrames);
-            outGain[i] = feedAt (o.outStart, o.outEnd, o.outCurve, f, numFrames);
-            total += outGain[i];
-        }
-
-        if (total <= 0.0) // fix: original divided by zero here
-        {
-            std::fill (frame, frame + kFrameSize, 0.0f);
-            continue;
-        }
-
-        for (int n = 0; n < kFrameSize; ++n)
-        {
-            const double x = (double) n / kFrameSize * kTwoPi;
-            double sum = 0, prevOut = 0, prevFm = 0;
-            for (size_t i = 0; i < oscs.size(); ++i)
-            {
-                auto& o = *oscs[i];
-                const double v = oscValue (o.shape, o.power, x * harm[i] + prevOut * prevFm * kFmIndex, o.phaseInvert);
-                sum += v * (outGain[i] / total);
-                prevOut = v;
-                prevFm  = fm[i];
-            }
-            frame[n] = (float) sum;
+            fm[(size_t) f * n + i]   = feedAt (o.fmStart,  o.fmEnd,  o.fmCurve,  f, numFrames);
+            gain[(size_t) f * n + i] = feedAt (o.outStart, o.outEnd, o.outCurve, f, numFrames);
         }
     }
-    return true;
+    double xs[kFrameSize];
+    for (int s = 0; s < kFrameSize; ++s) xs[s] = (double) s / kFrameSize * kTwoPi;
+
+    // Static FM: every oscillator is computed once and the rest is mixing, so one thread is plenty.
+    // Morphing FM: frames are independent, so they are split across cores.
+    const int threads = fmMorphs && n > 0 ? frameThreads (numFrames) : 1;
+    return parallelFrames (numFrames, threads, shouldAbort, [&] (int from, int to, auto&& stop)
+    {
+        detail::FrameRenderer fr (oscs, fm.data(), gain.data(), xs, out);
+        for (int f = from; f < to && ! stop(); ++f) fr.render (f);
+    });
 }
 
 inline bool renderTable (const Recipe& r, float* out, int numFrames = kNumFrames)

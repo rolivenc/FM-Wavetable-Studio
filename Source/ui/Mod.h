@@ -132,7 +132,7 @@ private:
                 r->bi.setToggleState (m.bipolar, juce::dontSendNotification);
                 r->bi.setTooltip ("Bipolar");
                 r->bi.onClick = [this, r, s] { host->setBipolar (s, modTarget, r->bi.getToggleState()); if (slider) slider->repaint(); };
-                                juce::Component::SafePointer<ValuePanel> safeSelf (this); // made out here: MSVC can't form it inside a nested lambda
+                juce::Component::SafePointer<ValuePanel> safeSelf (this); // made out here: MSVC can't form it inside a nested lambda
                 r->del.onClick = [this, s, safeSelf]
                 {
                     host->remove (s, modTarget);
@@ -505,9 +505,6 @@ public:
         const float y = drum.getCentreY() + std::sin (a) * drum.getHeight() * 0.48f;
         g.setColour (theme::modColour (srcModWheel).withAlpha (0.35f + 0.65f * std::cos (a)));
         g.fillRoundedRectangle (drum.getX() + 2, y - 1.5f, drum.getWidth() - 4, 3.0f, 1.5f);
-        // value text
-        g.setColour (theme::stripText); g.setFont (theme::value (10.5f));
-        juce::ignoreUnused (r);
     }
     void mouseDown (const juce::MouseEvent&) override { start = get ? get() : 0.0f; }
     void mouseDrag (const juce::MouseEvent& e) override

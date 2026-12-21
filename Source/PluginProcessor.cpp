@@ -282,6 +282,7 @@ juce::File FmwsProcessor::exportWavetable (juce::File target)
 {
     auto bank = currentBank();
     if (bank == nullptr) return {};
+    const auto wav = makeSerumWav (bank->raw.data(), bank->numFrames, exportOptions);
     if (target == juce::File())
     {
         auto base = juce::File::createLegalFileName ("FMWS " + recipeName());
@@ -290,13 +291,13 @@ juce::File FmwsProcessor::exportWavetable (juce::File target)
         int n = 2;
         while (target.existsAsFile())
         {
-            auto mb = makeSerumWav (bank->raw.data(), bank->numFrames, exportOptions);
             juce::MemoryBlock existing; target.loadFileAsData (existing);
-            if (existing == mb) return target;
+            if (existing == wav) return target;
             target = wavetableFolder().getChildFile (base + " " + juce::String (n++) + ".wav");
         }
     }
-    return writeSerumWav (target, bank->raw.data(), bank->numFrames, exportOptions) ? target : juce::File();
+    target.getParentDirectory().createDirectory();
+    return target.replaceWithData (wav.getData(), wav.getSize()) ? target : juce::File();
 }
 
 void FmwsProcessor::getStateInformation (juce::MemoryBlock& dest)

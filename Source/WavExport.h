@@ -53,11 +53,4 @@ inline juce::MemoryBlock makeSerumWav (const float* frames256, int renderedFrame
     tag ("data"); u32 (dataBytes); out.write (data.data(), dataBytes);
     return out.getMemoryBlock();
 }
-
-inline bool writeSerumWav (const juce::File& file, const float* frames, int renderedFrames, const ExportOptions& opt)
-{
-    auto mb = makeSerumWav (frames, renderedFrames, opt);
-    file.getParentDirectory().createDirectory();
-    return file.replaceWithData (mb.getData(), mb.getSize());
-}
 } // namespace fmws

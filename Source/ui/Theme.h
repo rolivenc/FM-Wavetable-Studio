@@ -27,7 +27,6 @@ inline const juce::Colour wave        { 0xffb4dcff }; // wavetable line
 inline const juce::Colour waveBlue    { 0xff4d93d6 };
 inline const juce::Colour out         { 0xff5fb2ff }; // output feed
 inline const juce::Colour fm          = green;
-inline const juce::Colour warn        { 0xffff6b5b };
 
 inline juce::Colour modColour (int src)
 {

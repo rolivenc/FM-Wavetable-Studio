@@ -1,7 +1,9 @@
 // Engine tests: run FMWSTests; exit code 0 = all pass.
 #include <juce_core/juce_core.h>
 #include <array>
+#include <chrono>
 #include <cstdio>
+#include <random>
 #include <cstring>
 #include "dsp/FmEngine.h"
 #include "dsp/WavetableBank.h"
@@ -20,6 +22,45 @@ static Osc fromRow (const int* t)
     o.fmStart = (uint8_t) t[2]; o.fmEnd = (uint8_t) t[3]; o.fmCurve = (uint8_t) t[4];
     o.outStart = (uint8_t) t[5]; o.outEnd = (uint8_t) t[6]; o.outCurve = (uint8_t) t[7]; o.phaseInvert = t[8] != 0;
     return o;
+}
+
+// The original generator loop, one sample at a time, no caching or threads.
+// The fast renderTable must give the same table.
+static void referenceRender (const Recipe& recipe, float* out)
+{
+    std::vector<const Osc*> oscs;
+    for (auto& o : recipe) if (! o.mute) oscs.push_back (&o);
+    for (int f = 0; f < kNumFrames; ++f)
+    {
+        double total = 0;
+        for (auto* o : oscs) total += feedAt (o->outStart, o->outEnd, o->outCurve, f);
+        for (int n = 0; n < kFrameSize; ++n)
+        {
+            if (total <= 0.0) { out[(size_t) f * kFrameSize + (size_t) n] = 0.0f; continue; }
+            const double x = (double) n / kFrameSize * kTwoPi;
+            double sum = 0, prevOut = 0, prevFm = 0;
+            for (auto* o : oscs)
+            {
+                const double v = oscValue (o->shape, o->power, x * (o->harmonic + 1) + prevOut * prevFm * kFmIndex, o->phaseInvert);
+                sum += v * (feedAt (o->outStart, o->outEnd, o->outCurve, f) / total);
+                prevOut = v; prevFm = feedAt (o->fmStart, o->fmEnd, o->fmCurve, f);
+            }
+            out[(size_t) f * kFrameSize + (size_t) n] = (float) sum;
+        }
+    }
+}
+
+static Recipe randomRecipe (std::mt19937& g, int n)
+{
+    Recipe r ((size_t) n);
+    for (auto& o : r)
+    {
+        o.shape = (uint8_t) (g() % kNumShapes); o.power = (uint8_t) (g() % 3); o.harmonic = (uint8_t) (g() % 8);
+        o.fmStart = (uint8_t) (g() % 256); o.fmEnd = g() % 2 ? o.fmStart : (uint8_t) (g() % 256); o.fmCurve = (uint8_t) (g() % kNumCurves);
+        o.outStart = (uint8_t) (g() % 3 == 0 ? 0 : g() % 256); o.outEnd = g() % 2 ? o.outStart : (uint8_t) (g() % 256); o.outCurve = (uint8_t) (g() % kNumCurves);
+        o.phaseInvert = g() % 4 == 0; o.mute = g() % 8 == 0;
+    }
+    return r;
 }
 
 int main()
@@ -230,6 +271,40 @@ int main()
         CHECK (lo < 0.1f && hi > 0.9f, "bipolar lfo -> position range %g..%g", lo, hi);
         std::printf ("mod: unipolar lfo %.2f..%.2f\n", ulo, uhi);
         std::printf ("mod: env2 peak pos %.3f, lfo range %.2f..%.2f\n", atPeak, lo, hi);
+    }
+
+    // 11. fast renderer == the original sample-by-sample loop (random recipes: morphing, static, muted, silent oscs)
+    {
+        std::mt19937 g (7);
+        std::vector<float> ref (table.size());
+        double worstRef = 0;
+        for (int k = 0; k < 12; ++k)
+        {
+            const auto r = randomRecipe (g, 1 + k % 6);
+            renderTable (r, table.data());
+            referenceRender (r, ref.data());
+            for (size_t i = 0; i < table.size(); ++i) worstRef = std::max (worstRef, (double) std::abs (table[i] - ref[i]));
+        }
+        CHECK (worstRef < 1.0e-6, "fast renderer differs from the reference loop: %g", worstRef);
+        std::printf ("renderer: worst diff vs reference loop = %g\n", worstRef);
+    }
+
+    // 12. speed report (not a pass/fail check): time from an edit to a playable table
+    {
+        auto ms = [] (auto&& fn) { double best = 1e9; for (int i = 0; i < 3; ++i) { auto t0 = std::chrono::steady_clock::now(); fn(); best = std::min (best, std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - t0).count()); } return best; };
+        std::mt19937 g (1);
+        Recipe heavy = randomRecipe (g, 16);
+        for (auto& o : heavy) o.mute = false;
+        Recipe outMorph (6);
+        for (int i = 0; i < 6; ++i) { auto& o = outMorph[(size_t) i]; o.shape = (uint8_t) ((i * 7) % kNumLegacyShapes); o.harmonic = (uint8_t) i; o.fmStart = o.fmEnd = 80; o.outStart = 0; o.outEnd = 255; o.outCurve = (uint8_t) (i % 9); }
+        const std::pair<const char*, Recipe> cases[] = { { "default recipe", defaultRecipe() }, { "6 osc, level morph", outMorph }, { "16 osc, full FM morph", heavy } };
+        for (auto& [name, r] : cases)
+        {
+            WavetableBank bank; bank.raw.resize (table.size());
+            const double tRender = ms ([&] { renderTable (r, bank.raw.data()); });
+            const double tBank   = ms ([&] { bank.build ([] { return false; }); });
+            std::printf ("speed: %-22s render %7.2f ms + band-limit %6.2f ms\n", name, tRender, tBank);
+        }
     }
 
     std::printf (failures == 0 ? "ALL TESTS PASSED\n" : "%d FAILURE(S)\n", failures);

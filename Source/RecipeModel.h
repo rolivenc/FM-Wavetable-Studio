@@ -111,7 +111,7 @@ inline bool legacyXmlToRecipe (const juce::XmlElement& root, Recipe& out, juce::
             else if (tag == "Shape")
             {
                 for (int k = kNumLegacyShapes; k < kNumShapes; ++k)
-                    if (t == shapeName (k)) { const auto pw = o.power; o.shape = (uint8_t) k; o.power = pw; }
+                    if (t == shapeName (k)) o.shape = (uint8_t) k; // power stays as read from Waveshape
             }
             else if (tag == "Harmonic")           o.harmonic = (uint8_t) v;
             else if (tag == "StartingFeedNext")   o.fmStart = (uint8_t) v;

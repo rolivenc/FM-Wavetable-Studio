@@ -19,14 +19,24 @@ public:
 
     WavetableView()
     {
-                addAndMakeVisible (modeBtn);
+        // the background and the 3D stack of frames only change with the table, so they are cached as an
+        // image; playing a note or moving the position only redraws the highlighted frame on top
+        back.owner = this;
+        back.setBufferedToImage (true);
+        back.setInterceptsMouseClicks (false, false);
+        addAndMakeVisible (back);
+        front.owner = this;
+        front.setInterceptsMouseClicks (false, false);
+        addAndMakeVisible (front);
+
+        addAndMakeVisible (modeBtn);
         modeBtn.setClickingTogglesState (true);
         modeBtn.setToggleState (true, juce::dontSendNotification);
-        modeBtn.onClick = [this] { modeBtn.setButtonText (modeBtn.getToggleState() ? "3D" : "2D"); repaint(); };
-                modeBtn.getProperties().set ("lit", (int) theme::wave.getARGB());
+        modeBtn.onClick = [this] { modeBtn.setButtonText (is3D() ? "3D" : "2D"); back.repaint(); repaint(); };
+        modeBtn.getProperties().set ("lit", (int) theme::wave.getARGB());
     }
 
-    void setBank (std::shared_ptr<const WavetableBank> b) { bank = std::move (b); repaint(); }
+    void setBank (std::shared_ptr<const WavetableBank> b) { bank = std::move (b); back.repaint(); repaint(); }
     void setPosition (float p) { if (std::abs (p - position) > 1e-5f) { position = p; repaint(); } }
     void setLive (float p) { if (std::abs (p - live) > 1e-4f) { live = p; repaint(); } }
     void setModRange (float lo, float hi) { if (lo != modLo || hi != modHi) { modLo = lo; modHi = hi; repaint(); } }
@@ -34,55 +44,21 @@ public:
 
     void resized() override
     {
+        back.setBounds (getLocalBounds());
+        front.setBounds (getLocalBounds());
         modeBtn.setBounds (getWidth() - barW - 38, 6, 30, 18);
     }
 
-    void paint (juce::Graphics& g) override
+    void paintOverChildren (juce::Graphics& g) override
     {
         auto r = getLocalBounds().toFloat();
-        g.setGradientFill (juce::ColourGradient (theme::dispTop, 0, 0, theme::dispBottom, 0, r.getBottom(), false));
-        g.fillRoundedRectangle (r, 4.0f);
-
         auto bar = r.removeFromRight ((float) barW);
         paintFrameBar (g, bar);
         if (bank == nullptr) return;
-
-        const int nf = bank->numFrames;
-        const float shown = live >= 0 ? live : position;
-        const int cur = juce::jlimit (0, nf - 1, (int) std::lround (shown * (nf - 1)));
-        auto area = r.reduced (14.0f, 14.0f);
-
-        if (modeBtn.getToggleState())
-        {
-            const float dx = area.getWidth() * 0.16f, dy = area.getHeight() * 0.38f;
-            auto front = area.withTrimmedTop (dy).withTrimmedRight (dx);
-            for (int f = nf - 1; f >= 0; f -= 5)
-            {
-                const float t = (float) f / (float) juce::jmax (1, nf - 1);
-                g.setColour (theme::wave.withAlpha (0.07f + 0.10f * (1.0f - t)));
-                g.strokePath (framePath (f, slab (front, t, dx, dy), 160), juce::PathStrokeType (1.0f));
-            }
-            const float t = (float) cur / (float) juce::jmax (1, nf - 1);
-            auto fr = slab (front, t, dx, dy);
-            g.setColour (theme::waveBlue.withAlpha (0.35f));
-            g.strokePath (framePath (cur, fr, 400), juce::PathStrokeType (4.0f));
-            g.setColour (theme::wave);
-            g.strokePath (framePath (cur, fr, 400), juce::PathStrokeType (1.5f));
-        }
-        else
-        {
-            g.setColour (juce::Colours::white.withAlpha (0.07f));
-            g.drawHorizontalLine ((int) area.getCentreY(), area.getX(), area.getRight());
-            auto p = framePath (cur, area, 800);
-            juce::Path fill (p);
-            fill.lineTo (area.getRight(), area.getCentreY()); fill.lineTo (area.getX(), area.getCentreY()); fill.closeSubPath();
-            g.setColour (theme::waveBlue.withAlpha (0.28f)); g.fillPath (fill);
-            g.setColour (theme::wave); g.strokePath (p, juce::PathStrokeType (1.5f));
-        }
-
+        const int cur = currentFrame();
         g.setFont (theme::thin (13.0f));
         g.setColour (theme::textDim.brighter (0.2f));
-        g.drawText (juce::String (cur + 1) + " / " + juce::String (nf), r.reduced (9, 5), juce::Justification::topLeft);
+        g.drawText (juce::String (cur + 1) + " / " + juce::String (bank->numFrames), r.reduced (9, 5), juce::Justification::topLeft);
         if (busy) { g.setColour (theme::green); g.drawText ("rendering", r.reduced (9, 5), juce::Justification::bottomLeft); }
         if (dropHover)
         {
@@ -123,9 +99,82 @@ public:
     static constexpr int barW = 16;
 
 private:
-    static juce::Rectangle<float> slab (juce::Rectangle<float> front, float t, float dx, float dy)
+    // cached layer: background gradient + every 5th frame of the 3D stack
+    struct BackLayer : public juce::Component
     {
-        return front.translated (dx * t, -dy * t).withTrimmedRight (front.getWidth() * 0.0f);
+        WavetableView* owner = nullptr;
+        void paint (juce::Graphics& g) override
+        {
+            auto r = getLocalBounds().toFloat();
+            g.setGradientFill (juce::ColourGradient (theme::dispTop, 0, 0, theme::dispBottom, 0, r.getBottom(), false));
+            g.fillRoundedRectangle (r, 4.0f);
+            auto& o = *owner;
+            if (o.bank == nullptr) return;
+            const auto area = o.waveArea();
+            if (! o.is3D())
+            {
+                g.setColour (juce::Colours::white.withAlpha (0.07f));
+                g.drawHorizontalLine ((int) area.getCentreY(), area.getX(), area.getRight());
+                return;
+            }
+            const int nf = o.bank->numFrames;
+            for (int f = nf - 1; f >= 0; f -= 5)
+            {
+                const float t = (float) f / (float) juce::jmax (1, nf - 1);
+                g.setColour (theme::wave.withAlpha (0.07f + 0.10f * (1.0f - t)));
+                g.strokePath (o.framePath (f, o.slab (area, t), 160), juce::PathStrokeType (1.0f));
+            }
+        }
+    };
+
+    // the highlighted frame, under the 2D/3D button
+    struct FrontLayer : public juce::Component
+    {
+        WavetableView* owner = nullptr;
+        void paint (juce::Graphics& g) override
+        {
+            auto& o = *owner;
+            if (o.bank == nullptr) return;
+            const int cur = o.currentFrame();
+            const auto area = o.waveArea();
+            if (o.is3D())
+            {
+                auto p = o.framePath (cur, o.slab (area, (float) cur / (float) juce::jmax (1, o.bank->numFrames - 1)), 400);
+                g.setColour (theme::waveBlue.withAlpha (0.35f)); g.strokePath (p, juce::PathStrokeType (4.0f));
+                g.setColour (theme::wave);                       g.strokePath (p, juce::PathStrokeType (1.5f));
+            }
+            else
+            {
+                auto p = o.framePath (cur, area, 800);
+                juce::Path fill (p);
+                fill.lineTo (area.getRight(), area.getCentreY()); fill.lineTo (area.getX(), area.getCentreY()); fill.closeSubPath();
+                g.setColour (theme::waveBlue.withAlpha (0.28f)); g.fillPath (fill);
+                g.setColour (theme::wave); g.strokePath (p, juce::PathStrokeType (1.5f));
+            }
+        }
+    };
+
+    int currentFrame() const
+    {
+        const int nf = bank->numFrames;
+        return juce::jlimit (0, nf - 1, (int) std::lround ((live >= 0 ? live : position) * (nf - 1)));
+    }
+
+    bool is3D() const { return modeBtn.getToggleState(); }
+
+    juce::Rectangle<float> waveArea() const
+    {
+        auto r = getLocalBounds().toFloat();
+        r.removeFromRight ((float) barW);
+        auto area = r.reduced (14.0f, 14.0f);
+        return is3D() ? area.withTrimmedTop (area.getHeight() * 0.38f).withTrimmedRight (area.getWidth() * 0.16f) : area;
+    }
+
+    // frame t (0..1) of the 3D stack, shifted up and right from the front slab
+    juce::Rectangle<float> slab (juce::Rectangle<float> frontSlab, float t) const
+    {
+        auto full = getLocalBounds().toFloat().withTrimmedRight ((float) barW).reduced (14.0f, 14.0f);
+        return frontSlab.translated (full.getWidth() * 0.16f * t, -full.getHeight() * 0.38f * t);
     }
 
     void paintFrameBar (juce::Graphics& g, juce::Rectangle<float> bar)
@@ -150,18 +199,21 @@ private:
     juce::Path framePath (int frame, juce::Rectangle<float> a, int points) const
     {
         juce::Path p;
+        p.preallocateSpace (3 * (points + 1));
         const float* d = bank->raw.data() + (size_t) frame * kFrameSize;
-        const float scale = bank->peak > 1.0f ? 1.0f / bank->peak : 1.0f;
+        const float scale = (bank->peak > 1.0f ? 1.0f / bank->peak : 1.0f) * a.getHeight() * 0.46f;
         for (int i = 0; i <= points; ++i)
         {
             const int idx = juce::jmin (kFrameSize - 1, i * kFrameSize / points);
             const float x = a.getX() + a.getWidth() * (float) i / (float) points;
-            const float y = a.getCentreY() - d[idx] * scale * a.getHeight() * 0.46f;
+            const float y = a.getCentreY() - d[idx] * scale;
             if (i == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
         }
         return p;
     }
 
+    BackLayer back;
+    FrontLayer front;
     std::shared_ptr<const WavetableBank> bank;
     juce::TextButton modeBtn { "3D" };
     float position = 0, startPos = 0, live = -1, modLo = 0, modHi = 0;

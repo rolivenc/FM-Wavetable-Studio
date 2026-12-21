@@ -103,7 +103,7 @@ public:
         }
         jassert (shapeOrder.size() == kNumShapes); // every shape listed exactly once
         shapeBox.onChange = [this] { set (ids::shape, shapeBox.getSelectedId() - 1, "Shape"); };
-                for (auto* b : { &prevShape, &nextShape }) { addAndMakeVisible (b); }
+        for (auto* b : { &prevShape, &nextShape }) { addAndMakeVisible (b); }
         prevShape.onClick = [this] { stepShape (-1); };
         nextShape.onClick = [this] { stepShape (1); };
         addAndMakeVisible (shapePreview);
@@ -111,7 +111,7 @@ public:
         // ---- level (/10 powers) ----
         for (int p = 0; p < kNumPowers; ++p)
         {
-            auto* b = powerButtons.add (new juce::TextButton (p == 0 ? "1" : (p == 1 ? "/10" : p == 2 ? "/100" : p == 3 ? "/1k" : "/10k")));
+            auto* b = powerButtons.add (new juce::TextButton (powerName (p)));
             b->setConnectedEdges ((p > 0 ? juce::Button::ConnectedOnLeft : 0) | (p < kNumPowers - 1 ? juce::Button::ConnectedOnRight : 0));
             b->setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff3d5a2a));
             b->getProperties().set ("lit", (int) theme::green.getARGB());
@@ -131,7 +131,7 @@ public:
         harmonic.setMouseDragSensitivity (500);
         harmonic.setVelocityBasedMode (false);
         harmonic.setDoubleClickReturnValue (true, 1);
-                harmonic.onDragStart = [this] { undo.beginNewTransaction ("Harmonic"); };
+        harmonic.onDragStart = [this] { undo.beginNewTransaction ("Harmonic"); };
         harmonic.onValueChange = [this] { setNoTx (ids::harmonic, (int) harmonic.getValue() - 1); };
         harmonic.updateText();
         addAndMakeVisible (harmonic);

@@ -23,44 +23,69 @@ struct WavetableBank
     }
 
     // Builds the mip levels from `raw`. Returns false if aborted.
+    // A frame identical to the one before reuses its levels, and a level is copied from the level
+    // above when the harmonics it drops are silent, so simple tables skip most of the FFT work.
     template <typename AbortFn>
     bool build (AbortFn shouldAbort)
     {
-        constexpr int order = 11; // 2048
-        juce::dsp::FFT fft (order);
-        levels.assign ((size_t) kLevels * numFrames * (kFrameSize + 1), 0.0f);
-
-        std::vector<float> spec (2 * kFrameSize), work (2 * kFrameSize);
+        levels.resize ((size_t) kLevels * numFrames * (kFrameSize + 1));
         peak = 0.0f;
         for (auto v : raw) peak = std::max (peak, std::abs (v));
 
-        for (int f = 0; f < numFrames; ++f)
+        return parallelFrames (numFrames, frameThreads (numFrames), shouldAbort, [&] (int from, int to, auto&& stop)
         {
-            if (shouldAbort()) return false;
-            std::fill (spec.begin(), spec.end(), 0.0f);
-            std::copy_n (raw.data() + (size_t) f * kFrameSize, kFrameSize, spec.begin());
-            fft.performRealOnlyForwardTransform (spec.data(), true); // interleaved re/im, bins 0..N/2
-
-            for (int lvl = 0; lvl < kLevels; ++lvl)
+            juce::dsp::FFT fft (11); // 2048, one per thread
+            std::vector<float> spec (2 * kFrameSize), work (2 * kFrameSize);
+            for (int f = from; f < to && ! stop(); ++f)
             {
-                const int maxHarm = 1024 >> lvl;
-                std::fill (work.begin(), work.end(), 0.0f);
-                // keep DC? no - wavetable playback should be DC free, Serum removes it too
-                for (int h = 1; h <= maxHarm && h < kFrameSize / 2; ++h)
+                const float* src = raw.data() + (size_t) f * kFrameSize;
+                if (f > from && std::equal (src, src + kFrameSize, src - kFrameSize))
                 {
-                    work[(size_t) 2 * h]     = spec[(size_t) 2 * h];
-                    work[(size_t) 2 * h + 1] = spec[(size_t) 2 * h + 1];
-                    // mirror for the inverse of a real signal
-                    work[(size_t) 2 * (kFrameSize - h)]     =  spec[(size_t) 2 * h];
-                    work[(size_t) 2 * (kFrameSize - h) + 1] = -spec[(size_t) 2 * h + 1];
+                    for (int lvl = 0; lvl < kLevels; ++lvl)
+                        std::copy_n (level (lvl, f - 1), kFrameSize + 1, levelPtr (lvl, f));
+                    continue;
                 }
-                fft.performRealOnlyInverseTransform (work.data());
-                float* dst = levels.data() + ((size_t) lvl * numFrames + (size_t) f) * (kFrameSize + 1);
-                std::copy_n (work.data(), kFrameSize, dst);
-                dst[kFrameSize] = dst[0];
+
+                std::fill (spec.begin(), spec.end(), 0.0f);
+                std::copy_n (src, kFrameSize, spec.begin());
+                fft.performRealOnlyForwardTransform (spec.data(), true); // interleaved re/im, bins 0..N/2
+
+                float maxBin = 0.0f;
+                for (int h = 1; h < kFrameSize / 2; ++h) maxBin = std::max (maxBin, std::abs (spec[(size_t) 2 * h]) + std::abs (spec[(size_t) 2 * h + 1]));
+                const float silent = maxBin * 1.0e-7f; // -140 dB: dropping these changes nothing audible
+
+                int prevMax = kFrameSize / 2 - 1;
+                for (int lvl = 0; lvl < kLevels; ++lvl)
+                {
+                    const int maxHarm = std::min (1024 >> lvl, kFrameSize / 2 - 1);
+                    float* dst = levelPtr (lvl, f);
+                    if (lvl > 0)
+                    {
+                        float dropped = 0.0f;
+                        for (int h = maxHarm + 1; h <= prevMax; ++h) dropped = std::max (dropped, std::abs (spec[(size_t) 2 * h]) + std::abs (spec[(size_t) 2 * h + 1]));
+                        if (dropped <= silent) { std::copy_n (levelPtr (lvl - 1, f), kFrameSize + 1, dst); prevMax = maxHarm; continue; }
+                    }
+                    prevMax = maxHarm;
+
+                    // DC removed: wavetable playback should be DC free, Serum removes it too
+                    std::fill (work.begin(), work.end(), 0.0f);
+                    for (int h = 1; h <= maxHarm; ++h)
+                    {
+                        work[(size_t) 2 * h]     = spec[(size_t) 2 * h];
+                        work[(size_t) 2 * h + 1] = spec[(size_t) 2 * h + 1];
+                        // mirror for the inverse of a real signal
+                        work[(size_t) 2 * (kFrameSize - h)]     =  spec[(size_t) 2 * h];
+                        work[(size_t) 2 * (kFrameSize - h) + 1] = -spec[(size_t) 2 * h + 1];
+                    }
+                    fft.performRealOnlyInverseTransform (work.data());
+                    std::copy_n (work.data(), kFrameSize, dst);
+                    dst[kFrameSize] = dst[0];
+                }
             }
-        }
-        return true;
+        });
     }
+
+private:
+    float* levelPtr (int lvl, int frame) noexcept { return const_cast<float*> (level (lvl, frame)); }
 };
 } // namespace fmws

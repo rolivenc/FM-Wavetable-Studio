@@ -35,9 +35,7 @@ public:
         // arrow head at the start of the arc
         const float hx = redo ? cx + rad * 1.1f - 0.5f : cx - rad * 1.1f + 0.5f, hy = cy - 0.5f;
         juce::Path head;
-        const float d = redo ? -1.0f : 1.0f;
         head.addTriangle (hx - 3.2f, hy - 2.5f, hx + 3.2f, hy - 2.5f, hx, hy + 1.8f);
-        juce::ignoreUnused (d);
         g.fillPath (head);
     }
 private:
@@ -132,7 +130,6 @@ public:
         { b.setTooltip (tip); b.onClick = std::move (fn); addAndMakeVisible (b); };
         btn (undoBtn, "Undo", [this] { proc.recipeUndo.undo(); });
         btn (redoBtn, "Redo", [this] { proc.recipeUndo.redo(); });
-        openBtn.onClick = [this] { openRecipe(); }; // in MENU now; the browser replaces it in the header
         btn (saveBtn, {}, [this] { saveRecipe(); });
         btn (randBtn, "Random recipe", [this] { randomize(); });
         btn (initBtn, {}, [this] { initRecipe(); });
@@ -184,7 +181,6 @@ public:
         knob (e2A, "env2a"); knob (e2D, "env2d"); knob (e2S, "env2s"); knob (e2R, "env2r");
         knob (lfoRate, "lforate"); knob (lfoDiv, "lfodiv");
         knob (wtPos, "position"); knob (level, "level"); knob (pitch, "transpose");
-        pitch.getProperties().set ("bipolar", true);
         lfoDiv.setMouseDragSensitivity (300);
 
         ampView.colour = theme::wave;
@@ -208,7 +204,6 @@ public:
         mwView.get = [this] { return proc.getModWheel(); };
         mwView.set = [this] (float v) { proc.setModWheel (v); };
         addAndMakeVisible (mwView);
-
 
         keyboard.setAvailableRange (24, 107);
         keyboard.setKeyPressBaseOctave (4);
@@ -306,7 +301,7 @@ public:
         const auto c = proc.bankCounter.load();
         if (c != lastCounter) { lastCounter = c; tableView.setBank (proc.currentBank()); }
         tableView.setBusy (proc.isRendering());
-        const float pos = proc.apvts.getRawParameterValue ("position")->load();
+        const float pos = raw ("position");
         tableView.setPosition (pos);
         tableView.setLive (proc.getSynth().displayPosition.load());
         float lo = pos, hi = pos;
@@ -325,9 +320,26 @@ public:
         delBtn.setEnabled (n > 1);
         addBtn.setEnabled (n < kMaxOscs);
 
-        lfoView.repaint(); mwView.repaint(); env2View.repaint(); ampView.repaint();
-        for (auto* k : { &ampA, &ampD, &ampS, &ampR, &e2A, &e2D, &e2S, &e2R, &lfoRate, &lfoDiv, &wtPos, &level, &pitch })
-            if (k->isVisible()) k->repaint();
+        // animated views and mod rings: repaint only what changed since the last tick
+        auto& sy = proc.getSynth();
+        const std::array<float, 4> voice { sy.displayEnvTime.load(), sy.displayRelTime.load(), sy.displayAmp.load(), sy.displayEnv2.load() };
+        const auto amp = adsrOf ("attack", "decay", "sustain", "release"), env2 = adsrOf ("env2a", "env2d", "env2s", "env2r");
+        const bool voiceMoved = voice != lastVoice;
+        if (voiceMoved || amp != lastAmp)   ampView.repaint();
+        if (voiceMoved || env2 != lastEnv2) env2View.repaint();
+        lastVoice = voice; lastAmp = amp; lastEnv2 = env2;
+
+        if (const float w = proc.getModWheel(); w != lastWheel) { lastWheel = w; mwView.repaint(); }
+        if (const float l = sy.displayLfo.load() + raw ("lfoshape") * 10.0f; l != lastLfo) { lastLfo = l; lfoView.repaint(); }
+
+        // undo/redo can change a routing without touching the knob itself
+        juce::String mods;
+        for (auto m : proc.modTree()) mods << (int) m.getProperty ("src") << ':' << (int) m.getProperty ("dst") << ':' << (float) m.getProperty ("amt") << ':' << (int) (bool) m.getProperty ("bi", false) << ';';
+        if (mods != lastMods)
+        {
+            lastMods = mods;
+            for (auto* k : { &wtPos, &level, &pitch, &lfoRate, &lfoDiv }) k->repaint();
+        }
     }
 
     void rebindRecipe()
@@ -400,7 +412,7 @@ private:
     void knob (ModKnob& k, const juce::String& id)
     {
         k.setColour (juce::Slider::rotarySliderFillColourId, theme::stripText);
-                k.title = proc.apvts.getParameter (id)->getName (64).toUpperCase();
+        k.title = proc.apvts.getParameter (id)->getName (64).toUpperCase();
         atts.push_back (std::make_unique<APVTS::SliderAttachment> (proc.apvts, id, k));
         addAndMakeVisible (k);
     }
@@ -413,11 +425,8 @@ private:
         btnAtts.push_back (std::make_unique<APVTS::ButtonAttachment> (proc.apvts, id, b));
         addAndMakeVisible (b);
     }
-    std::array<float, 4> adsrOf (const char* a, const char* d, const char* s, const char* r)
-    {
-        auto v = [this] (const char* id) { return proc.apvts.getRawParameterValue (id)->load(); };
-        return { v (a), v (d), v (s), v (r) };
-    }
+    float raw (const char* id) const { return proc.apvts.getRawParameterValue (id)->load(); }
+    std::array<float, 4> adsrOf (const char* a, const char* d, const char* s, const char* r) const { return { raw (a), raw (d), raw (s), raw (r) }; }
     void updateRateKnob()
     {
         const bool sync = lfoSync.getToggleState();
@@ -544,14 +553,7 @@ private:
                                                         i * OscStackView::rowH - stackViewport.getHeight() / 2));
     }
 
-    void addOsc()
-    {
-        if (recipe.getNumChildren() >= kMaxOscs) return;
-        const int at = oscEditor.getIndex();
-        proc.recipeUndo.beginNewTransaction ("Add oscillator");
-        recipe.addChild (oscToTree (Osc()), at, &proc.recipeUndo);
-        select (at);
-    }
+    void addOsc() { insertOsc (oscEditor.getIndex()); }
     void dupOsc()
     {
         if (recipe.getNumChildren() >= kMaxOscs) return;
@@ -687,7 +689,7 @@ private:
     TitleButton titleBtn;
     AboutOverlay about;
     ArrowIconButton undoBtn { false }, redoBtn { true };
-    juce::TextButton openBtn { "OPEN" }, saveBtn { "SAVE" }, randBtn { "RND" },
+    juce::TextButton saveBtn { "SAVE" }, randBtn { "RND" },
                      initBtn { "INIT" }, menuBtn { "MENU" };
     bool keysShown = false;
     juce::TextButton addBtn { "+" }, dupBtn { "DUP" }, delBtn { "DEL" },
@@ -720,6 +722,9 @@ private:
     juce::Array<int> dividers;
     juce::Array<Title> stripTitles;
     uint64_t lastCounter = ~0ull;
+    std::array<float, 4> lastVoice {}, lastAmp {}, lastEnv2 {};
+    float lastWheel = -1.0f, lastLfo = -1.0f;
+    juce::String lastMods;
     std::unique_ptr<juce::FileChooser> chooser;
     juce::ValueTree clipboardOsc;
     int modDragSource = -1;

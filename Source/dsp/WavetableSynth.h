@@ -51,9 +51,6 @@ struct SynthParams
     float env2Attack = 0.5f, env2Decay = 1.0f, env2Sustain = 0.0f, env2Release = 0.5f;
     float lfoHz = 1.0f; int lfoShape = lfoSine; bool lfoRetrig = true;
     float gain = 0.5f;      // linear
-    int   voices = 16;
-    float glide = 0.0f;     // seconds
-    bool  mono = false;
     float modWheel = 0.0f;  // 0..1
     float transpose = 0.0f; // semitones
     std::array<ModSlot, kMaxModSlots> mods {};
@@ -69,7 +66,6 @@ public:
     // and nothing aliases.
     void prepare (double hostRate, int maxBlock = 2048)
     {
-        hostSr = hostRate;
         sr = hostRate * 2.0;
         blockMax = juce::jmax (32, maxBlock);
         oversampler = std::make_unique<juce::dsp::Oversampling<float>> (1, 1, juce::dsp::Oversampling<float>::filterHalfBandFIREquiripple, true, false);
@@ -90,55 +86,28 @@ public:
 
     void noteOn (int note, float velocity)
     {
-        if (params.mono)
-        {
-            heldNotes.addIfNotAlreadyThere (note);
-            auto& v = voices[0];
-            const bool legato = v.active && ! v.releasing;
-            v.targetFreq = juce::MidiMessage::getMidiNoteInHertz (note);
-            if (! legato || params.glide <= 0.0f) v.freq = v.targetFreq;
-            v.note = note; v.velocity = velocity;
-            if (! legato) startVoice (v);
-            lastVoice = &v;
-            return;
-        }
+        // same note retriggers its voice, else a free voice, else steal the oldest
         Voice* chosen = nullptr;
-        const int maxV = juce::jlimit (1, kMaxVoices, params.voices);
-        for (int i = 0; i < maxV; ++i)
-            if (voices[(size_t) i].active && voices[(size_t) i].note == note) { chosen = &voices[(size_t) i]; break; }
-        if (! chosen)
-            for (int i = 0; i < maxV; ++i) if (! voices[(size_t) i].active) { chosen = &voices[(size_t) i]; break; }
+        for (auto& v : voices) if (v.active && v.note == note) { chosen = &v; break; }
+        if (! chosen) for (auto& v : voices) if (! v.active) { chosen = &v; break; }
         if (! chosen)
         {
             chosen = &voices[0];
-            for (int i = 1; i < maxV; ++i) if (voices[(size_t) i].age > chosen->age) chosen = &voices[(size_t) i];
+            for (auto& v : voices) if (v.age > chosen->age) chosen = &v;
         }
         chosen->note = note; chosen->velocity = velocity;
-        chosen->freq = chosen->targetFreq = juce::MidiMessage::getMidiNoteInHertz (note);
+        chosen->freq = juce::MidiMessage::getMidiNoteInHertz (note);
         startVoice (*chosen);
         lastVoice = chosen;
     }
 
     void noteOff (int note)
     {
-        if (params.mono)
-        {
-            heldNotes.removeFirstMatchingValue (note);
-            auto& v = voices[0];
-            if (heldNotes.isEmpty()) { if (v.active) release (v); }
-            else if (note == v.note)
-            {
-                v.note = heldNotes.getLast();
-                v.targetFreq = juce::MidiMessage::getMidiNoteInHertz (v.note);
-                if (params.glide <= 0) v.freq = v.targetFreq;
-            }
-            return;
-        }
         for (auto& v : voices)
             if (v.active && v.note == note && ! v.releasing) release (v);
     }
 
-    void allNotesOff() { for (auto& v : voices) v.active = false; heldNotes.clear(); displayPosition = -1.0f; displayEnvTime = -1.0f; }
+    void allNotesOff() { for (auto& v : voices) v.active = false; displayPosition = -1.0f; displayEnvTime = -1.0f; }
 
     void render (juce::AudioBuffer<float>& out, int start, int num)
     {
@@ -167,23 +136,23 @@ private:
         wheelSmoothed.setTargetValue (params.modWheel);
         const juce::ADSR::Parameters ap  { params.attack, params.decay, params.sustain, params.release };
         const juce::ADSR::Parameters ap2 { params.env2Attack, params.env2Decay, params.env2Sustain, params.env2Release };
-        const float glideCoef = params.glide > 0 ? (float) std::exp (-1.0 / (params.glide * sr * 0.25)) : 0.0f;
         const float nyq = (float) sr * 0.5f;
         const int lastFrame = bank->numFrames - 1;
 
         // per-target routing, gathered once per block.
         // Every source is first made unipolar 0..1 (LFO: -1..1 -> 0..1); a bipolar routing maps it to -1..1.
         float amtU[numModTargets][numModSources] {}, amtB[numModTargets][numModSources] {};
-        bool anyRate = false;
+        bool routed[numModTargets] {};
         for (auto& m : params.mods)
             if (m.source >= 0 && m.source < numModSources && m.target >= 0 && m.target < numModTargets)
             {
                 (m.bipolar ? amtB : amtU)[m.target][m.source] += m.amount;
-                anyRate |= m.target == dstLfoRate;
+                routed[m.target] = true;
             }
+        // without pitch modulation the pitch factor is the same for the whole block
+        const double fixedPitch = std::pow (2.0, params.transpose / 12.0);
 
         for (auto& v : voices) if (v.active) { v.env.setParameters (ap); v.env2.setParameters (ap2); ++v.age; }
-
 
         for (int i = 0; i < num; ++i)
         {
@@ -195,16 +164,20 @@ private:
             for (auto& v : voices)
             {
                 if (! v.active) continue;
-                if (glideCoef > 0) v.freq = v.targetFreq + (v.freq - v.targetFreq) * glideCoef;
 
                 const float e2 = v.env2.getNextSample();
                 const float lfo = lfoValue (params.lfoShape, v.lfoPhase, v.sh);
                 const float src[numModSources] = { e2, 0.5f * (lfo + 1.0f), wheel, v.velocity }; // all 0..1
-                auto modFor = [&] (int t) { float m = 0; for (int k = 0; k < numModSources; ++k) m += amtU[t][k] * src[k] + amtB[t][k] * (2.0f * src[k] - 1.0f); return m; };
+                auto modFor = [&] (int t)
+                {
+                    if (! routed[t]) return 0.0f;
+                    float m = 0; for (int k = 0; k < numModSources; ++k) m += amtU[t][k] * src[k] + amtB[t][k] * (2.0f * src[k] - 1.0f);
+                    return m;
+                };
 
                 // LFO (per voice, so its rate can be modulated per voice)
                 double rate = params.lfoHz;
-                if (anyRate) rate *= std::pow (2.0, (double) modFor (dstLfoRate) * 4.0);
+                if (routed[dstLfoRate]) rate *= std::pow (2.0, (double) modFor (dstLfoRate) * 4.0);
                 v.lfoPhase += rate / sr;
                 if (v.lfoPhase >= 1.0) { v.lfoPhase -= 1.0; v.sh = rng.nextFloat() * 2.0f - 1.0f; }
 
@@ -214,7 +187,8 @@ private:
                 const int f1 = juce::jmin (lastFrame, f0 + 1);
                 const float ff = pos - (float) f0;
 
-                const double pitchMul = std::pow (2.0, (double) modFor (dstPitch) + params.transpose / 12.0); // +/-1 octave per 100%
+                const double pitchMul = routed[dstPitch] ? std::pow (2.0, (double) modFor (dstPitch) + params.transpose / 12.0) // +/-1 octave per 100%
+                                                         : fixedPitch;
                 const double f = v.freq * pitchMul;
                 const float topAllowed = nyq * 0.95f / (float) f;
                 int lvl = 0;
@@ -254,7 +228,7 @@ private:
     struct Voice
     {
         juce::ADSR env, env2;
-        double phase = 0, freq = 440, targetFreq = 440, lfoPhase = 0;
+        double phase = 0, freq = 440, lfoPhase = 0;
         float sh = 0;
         int64_t samplesOn = 0, samplesRel = 0;
         int note = -1; float velocity = 1; bool active = false, releasing = false; uint32_t age = 0;
@@ -276,11 +250,10 @@ private:
     }
 
     std::array<Voice, kMaxVoices> voices;
-    juce::Array<int> heldNotes;
     const WavetableBank* bank = nullptr;
     Voice* lastVoice = nullptr;
     SynthParams params;
-    double sr = 88200, hostSr = 44100, freePhase = 0;
+    double sr = 88200, freePhase = 0;
     int blockMax = 2048;
     std::unique_ptr<juce::dsp::Oversampling<float>> oversampler;
     juce::AudioBuffer<float> mono;
