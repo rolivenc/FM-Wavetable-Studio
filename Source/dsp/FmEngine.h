@@ -302,7 +302,7 @@ inline bool parallelFrames (int numFrames, int numThreads, AbortFn& shouldAbort,
 // oversample = 1 is the original app's output, sample for sample.
 // ---------------------------------------------------------------------------
 constexpr int kAntiAliasOff     = 1;
-constexpr int kAntiAliasDefault = 16;
+constexpr int kAntiAliasDefault = kAntiAliasOff; // new sessions start with the original app's output
 
 namespace detail
 {
@@ -430,11 +430,12 @@ inline bool renderTable (const Recipe& r, float* out, int numFrames = kNumFrames
     return renderTable (r, out, [] { return false; }, numFrames, oversample);
 }
 
-// The recipe the original app opens with
+// The recipe a new session / INIT opens with: one plain sine (the original app started on "Curve Saw")
 inline Recipe defaultRecipe()
 {
     Osc o;
-    o.setLegacyWaveshape (175); // same start as the original: hidden shape 35 ("Curve Saw"), full level
+    o.shape = 0; // Sine
+    o.power = 0; // full level (no /10 ... /10k)
     o.outStart = o.outEnd = 128;
     return { o };
 }

@@ -20,7 +20,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout FmwsProcessor::createLayout(
         AudioParameterFloatAttributes().withStringFromValueFunction (secs)));
     l.add (std::make_unique<AudioParameterFloat> (ParameterID { "sustain", 1 }, "Sustain", NormalisableRange<float> (0.0f, 1.0f), 1.0f,
         AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v * 100.0f, 0) + " %"; })));
-    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "release", 1 }, "Release", timeRange (0.001f, 10.0f, 0.6f), 0.12f,
+    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "release", 1 }, "Release", timeRange (0.001f, 10.0f, 0.6f), 0.001f, // starts at minimum (0%)
         AudioParameterFloatAttributes().withStringFromValueFunction (secs)));
     l.add (std::make_unique<AudioParameterFloat> (ParameterID { "level", 1 }, "Level", NormalisableRange<float> (-48.0f, 6.0f), -9.0f,
         AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v, 1) + " dB"; })));
@@ -103,9 +103,9 @@ const char* FmwsProcessor::antiAliasName (int os)
 {
     switch (os)
     {
-        case 1:  return "Off (original app)";
+        case 1:  return "Off (original app, default)";
         case 4:  return "4x (fast)";
-        case 16: return "16x (default)";
+        case 16: return "16x";
         case 64: return "64x (max, slower)";
         default: return "?";
     }
