@@ -135,8 +135,7 @@ public:
         openBtn.onClick = [this] { openRecipe(); }; // in MENU now; the browser replaces it in the header
         btn (saveBtn, {}, [this] { saveRecipe(); });
         btn (randBtn, "Random recipe", [this] { randomize(); });
-        btn (keysBtn, {}, [this] { if (onToggleKeys) onToggleKeys (keysBtn.getToggleState()); });
-        keysBtn.setClickingTogglesState (true);
+        btn (initBtn, {}, [this] { initRecipe(); });
         btn (menuBtn, {}, [this] { showMenu(); });
 
         dragTile.makeFile = [this] { return proc.exportWavetable(); };
@@ -261,7 +260,7 @@ public:
         h.removeFromLeft (4);
         menuBtn.setBounds (h.removeFromRight (52)); h.removeFromRight (6);
         dragTile.setBounds (h.removeFromRight (122)); h.removeFromRight (8);
-        keysBtn.setBounds (h.removeFromRight (44)); h.removeFromRight (4);
+        initBtn.setBounds (h.removeFromRight (44)); h.removeFromRight (4);
         randBtn.setBounds (h.removeFromRight (40)); h.removeFromRight (4);
         saveBtn.setBounds (h.removeFromRight (44)); h.removeFromRight (4);
         h.removeFromRight (6);
@@ -392,7 +391,8 @@ public:
         }
     }
 
-    void setKeys (bool on) { keyboard.setVisible (on); keysBtn.setToggleState (on, juce::dontSendNotification); }
+    void setKeys (bool on) { keyboard.setVisible (on); keysShown = on; }
+    void initRecipe() { proc.loadRecipe (defaultRecipe(), "Untitled"); proc.apvts.state.setProperty ("recipeFile", "", nullptr); select (0); }
 
 private:
     struct Title { juce::String text; juce::Rectangle<float> area; };
@@ -643,9 +643,10 @@ private:
     {
         juce::PopupMenu m, frames;
         auto& eo = proc.exportOptions;
-        m.addItem ("Init recipe", [this] { proc.loadRecipe (defaultRecipe(), "Untitled"); proc.apvts.state.setProperty ("recipeFile", "", nullptr); select (0); });
         m.addItem ("Browse recipes...", [this] { browser.open(); });
         m.addItem ("Open recipe file...", [this] { openRecipe(); });
+        m.addSeparator();
+        m.addItem ("Show keyboard", true, keysShown, [this] { if (onToggleKeys) onToggleKeys (! keysShown); });
         m.addSectionHeader ("EXPORT");
         for (int n : { 256, 128, 64, 32, 16, 8, 4, 2, 1 })
             frames.addItem (juce::String (n) + (n == 1 ? " frame" : " frames"), true, eo.numFrames == n, [&eo, n] { eo.numFrames = n; });
@@ -687,7 +688,8 @@ private:
     AboutOverlay about;
     ArrowIconButton undoBtn { false }, redoBtn { true };
     juce::TextButton openBtn { "OPEN" }, saveBtn { "SAVE" }, randBtn { "RND" },
-                     keysBtn { "KEYS" }, menuBtn { "MENU" };
+                     initBtn { "INIT" }, menuBtn { "MENU" };
+    bool keysShown = false;
     juce::TextButton addBtn { "+" }, dupBtn { "DUP" }, delBtn { "DEL" },
                      upBtn { juce::String::fromUTF8 ("\xe2\x96\xb2") }, downBtn { juce::String::fromUTF8 ("\xe2\x96\xbc") };
     DragToSerum dragTile;
