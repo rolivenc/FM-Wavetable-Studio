@@ -20,6 +20,7 @@
 #include <cmath>
 #include <complex>
 #include <vector>
+#include "ShapesSK.h"
 
 namespace fmws
 {
@@ -27,15 +28,13 @@ namespace fmws
 class SimpleFft
 {
 public:
-    explicit SimpleFft (int size = 0) { prepare (size); }
-
     void prepare (int newN)
     {
         if (newN == n) return;
         n = newN;
         twiddle.resize ((size_t) n / 2);
         for (int k = 0; k < n / 2; ++k)
-            twiddle[(size_t) k] = std::polar (1.0, -2.0 * 3.141592653589793238462643383 * k / n);
+            twiddle[(size_t) k] = std::polar (1.0, -2.0 * sk::pi * k / n);
         bitrev.resize ((size_t) n);
         int bits = 0; while ((1 << bits) < n) ++bits;
         for (int i = 0; i < n; ++i)
@@ -45,8 +44,6 @@ public:
             bitrev[(size_t) i] = r;
         }
     }
-
-    int size() const noexcept { return n; }
 
     void transform (std::complex<double>* d, bool inverse) const
     {
@@ -94,7 +91,7 @@ public:
             sigma[0] = 1.0;
             for (int h = 1; h < top; ++h)
             {
-                const double a = 3.141592653589793238462643383 * h / top;
+                const double a = sk::pi * h / top;
                 sigma[(size_t) h] = std::sin (a) / a; // Lanczos sigma factor
             }
         }

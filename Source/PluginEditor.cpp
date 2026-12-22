@@ -113,17 +113,17 @@ public:
         modHost.setAmount = [this] (int s, int t, float a) { proc.setModAmount (s, t, a); };
         modHost.remove    = [this] (int s, int t) { proc.removeMod (s, t); };
         modHost.setBipolar = [this] (int s, int t, bool b) { proc.setModBipolar (s, t, b); };
-        modHost.beginGesture = [this] { proc.recipeUndo.beginNewTransaction ("Mod amount"); };
+        modHost.beginGesture = [this] { tx ("Mod amount"); };
 
         // ---- header ----
         nameBtn.text = proc.recipeName();
         nameBtn.onClick = [this] { browser.isVisible() ? browser.close() : browser.open(); };
         addAndMakeVisible (nameBtn);
-        for (auto* b : { &prevRecipe, &nextRecipe }) { addAndMakeVisible (b); }
-        prevRecipe.onClick = [this] { browser.step (-1); select (0); };
-        nextRecipe.onClick = [this] { browser.step (1); select (0); };
+        for (auto* b : { &prevRecipe, &nextRecipe }) addAndMakeVisible (b);
+        prevRecipe.onClick = [this] { browser.step (-1); };
+        nextRecipe.onClick = [this] { browser.step (1); };
 
-        titleBtn.onClick = [this] { about.setVisible (true); about.toFront (false); };
+        titleBtn.onClick = [this] { showAbout(); };
         addAndMakeVisible (titleBtn);
 
         auto btn = [this] (juce::TextButton& b, const juce::String& tip, std::function<void()> fn)
@@ -148,16 +148,10 @@ public:
         stack.onToggleMute = [this] (int i)
         {
             auto n = recipe.getChild (i);
-            proc.recipeUndo.beginNewTransaction ("Mute");
-            n.setProperty (ids::mute, ! (bool) n.getProperty (ids::mute, false), &proc.recipeUndo);
+            n.setProperty (ids::mute, ! (bool) n.getProperty (ids::mute, false), tx ("Mute"));
         };
         stack.onContextMenu = [this] (int i) { oscMenu (i); };
-        stack.onMove = [this] (int from, int to)
-        {
-            proc.recipeUndo.beginNewTransaction ("Move oscillator");
-            recipe.moveChild (from, to, &proc.recipeUndo);
-            select (to);
-        };
+        stack.onMove = [this] (int from, int to) { moveOsc (from, to); };
         btn (addBtn, "Add oscillator above", [this] { addOsc(); });
         btn (dupBtn, {}, [this] { dupOsc(); });
         btn (delBtn, {}, [this] { delOsc(); });
@@ -186,9 +180,10 @@ public:
         ampView.colour = theme::wave;
         ampView.getAdsr = [this] { return adsrOf ("attack", "decay", "sustain", "release"); };
         env2View.getAdsr = [this] { return adsrOf ("env2a", "env2d", "env2s", "env2r"); };
-        ampView.getPlayhead  = [this] { auto& sy = proc.getSynth(); return std::array<float, 3> { sy.displayEnvTime.load(), sy.displayRelTime.load(), sy.displayAmp.load() }; };
-        env2View.getPlayhead = [this] { auto& sy = proc.getSynth(); return std::array<float, 3> { sy.displayEnvTime.load(), sy.displayRelTime.load(), sy.displayEnv2.load() }; };
-        lfoView.getShape = [this] { return (int) proc.apvts.getRawParameterValue ("lfoshape")->load(); };
+        auto playhead = [&sy = proc.getSynth()] (const std::atomic<float>& lvl) { return [&sy, &lvl] { return std::array<float, 3> { sy.displayEnvTime.load(), sy.displayRelTime.load(), lvl.load() }; }; };
+        ampView.getPlayhead  = playhead (proc.getSynth().displayAmp);
+        env2View.getPlayhead = playhead (proc.getSynth().displayEnv2);
+        lfoView.getShape = [this] { return (int) raw ("lfoshape"); };
         lfoView.getPhase = [this] { return proc.getSynth().displayLfo.load(); };
         for (auto* v : std::initializer_list<juce::Component*> { &ampView, &env2View, &lfoView }) addAndMakeVisible (v);
 
@@ -216,9 +211,11 @@ public:
         browser.onLoaded = [this] { select (0); };
         addChildComponent (browser);
         addChildComponent (about); // last, so it sits above everything
+       #ifdef FMWS_DEV_HOOKS // only in the snapshot tool, never in the plugin
         if (juce::SystemStats::getEnvironmentVariable ("FMWS_SHOW_ABOUT", {}).isNotEmpty()) about.setVisible (true);
         if (juce::SystemStats::getEnvironmentVariable ("FMWS_SHOW_MODDRAG", {}).isNotEmpty()) modDragSource = srcLfo;
         if (juce::SystemStats::getEnvironmentVariable ("FMWS_SHOW_BROWSER", {}).isNotEmpty()) juce::MessageManager::callAsync ([this] { browser.open(); });
+       #endif
     }
 
     std::function<void (bool)> onToggleKeys;
@@ -404,9 +401,14 @@ public:
     }
 
     void setKeys (bool on) { keyboard.setVisible (on); keysShown = on; }
-    void initRecipe() { proc.loadRecipe (defaultRecipe(), "Untitled"); proc.apvts.state.setProperty ("recipeFile", "", nullptr); select (0); }
+    void initRecipe() { proc.loadRecipe (defaultRecipe(), "Untitled"); forgetRecipeFile(); }
 
 private:
+    // starts an undo step and returns the manager, for passing straight into a ValueTree edit
+    juce::UndoManager* tx (const juce::String& name) { proc.recipeUndo.beginNewTransaction (name); return &proc.recipeUndo; }
+    void showAbout() { about.setVisible (true); about.toFront (false); }
+    void forgetRecipeFile() { proc.apvts.state.setProperty ("recipeFile", "", nullptr); select (0); } // a new recipe, not saved anywhere yet
+
     struct Title { juce::String text; juce::Rectangle<float> area; };
 
     void knob (ModKnob& k, const juce::String& id)
@@ -447,17 +449,19 @@ private:
         chipRow (mw, mwChip, 40);
         mwView.setBounds (mw.withSizeKeepingCentre (28, mw.getHeight()));
 
-        // AMP
+        // AMP and ENV 2: four knobs over the envelope drawing
+        auto envelope = [&] (juce::Rectangle<int> a, std::initializer_list<ModKnob*> knobs, EnvView& view)
+        {
+            auto row = a.removeFromTop (kh);
+            for (auto* k : knobs) k->setBounds (row.removeFromLeft (kw));
+            a.removeFromTop (4); view.setBounds (a);
+        };
         auto amp = section (4 * kw);
         title (amp, "AMP");
-        { auto row = amp.removeFromTop (kh); for (auto* k : { &ampA, &ampD, &ampS, &ampR }) k->setBounds (row.removeFromLeft (kw)); }
-        amp.removeFromTop (4); ampView.setBounds (amp);
-
-        // ENV 2
+        envelope (amp, { &ampA, &ampD, &ampS, &ampR }, ampView);
         auto e2 = section (4 * kw);
         chipRow (e2, env2Chip, 54);
-        { auto row = e2.removeFromTop (kh); for (auto* k : { &e2A, &e2D, &e2S, &e2R }) k->setBounds (row.removeFromLeft (kw)); }
-        e2.removeFromTop (4); env2View.setBounds (e2);
+        envelope (e2, { &e2A, &e2D, &e2S, &e2R }, env2View);
 
         // LFO
         auto lfo = section (164);
@@ -500,47 +504,34 @@ private:
         m.addItem ("Duplicate", count < kMaxOscs, false, [this] { dupOsc(); });
         m.addSeparator();
         m.addItem ("Copy settings", [this, n] { clipboardOsc = n.createCopy(); });
-        m.addItem ("Paste settings", clipboardOsc.isValid(), false, [this, i]
-        {
-            proc.recipeUndo.beginNewTransaction ("Paste oscillator");
-            recipe.getChild (i).copyPropertiesFrom (clipboardOsc, &proc.recipeUndo);
-        });
-        m.addItem ("Reset to sine", [this, i]
-        {
-            proc.recipeUndo.beginNewTransaction ("Reset oscillator");
-            recipe.getChild (i).copyPropertiesFrom (oscToTree (Osc()), &proc.recipeUndo);
-        });
+        m.addItem ("Paste settings", clipboardOsc.isValid(), false, [this, i] { recipe.getChild (i).copyPropertiesFrom (clipboardOsc, tx ("Paste oscillator")); });
+        m.addItem ("Reset to sine", [this, i] { recipe.getChild (i).copyPropertiesFrom (oscToTree (Osc()), tx ("Reset oscillator")); });
         m.addSeparator();
-        m.addItem (muted ? "Unmute" : "Mute", [this, i, muted]
-        {
-            proc.recipeUndo.beginNewTransaction ("Mute");
-            recipe.getChild (i).setProperty (ids::mute, ! muted, &proc.recipeUndo);
-        });
+        m.addItem (muted ? "Unmute" : "Mute", [this, i, muted] { recipe.getChild (i).setProperty (ids::mute, ! muted, tx ("Mute")); });
         m.addItem ("Solo (mute the others)", count > 1, false, [this, i]
         {
-            proc.recipeUndo.beginNewTransaction ("Solo");
-            for (int k = 0; k < recipe.getNumChildren(); ++k) recipe.getChild (k).setProperty (ids::mute, k != i, &proc.recipeUndo);
+            auto* um = tx ("Solo");
+            for (int k = 0; k < recipe.getNumChildren(); ++k) recipe.getChild (k).setProperty (ids::mute, k != i, um);
         });
         m.addItem ("Unmute all", [this]
         {
-            proc.recipeUndo.beginNewTransaction ("Unmute all");
-            for (auto c : recipe) c.setProperty (ids::mute, false, &proc.recipeUndo);
+            auto* um = tx ("Unmute all");
+            for (auto c : recipe) c.setProperty (ids::mute, false, um);
         });
         m.addSeparator();
         m.addItem ("Move up", i > 0, false, [this] { moveSel (-1); });
         m.addItem ("Move down", i < count - 1, false, [this] { moveSel (1); });
-        m.addItem ("Move to top", i > 0, false, [this, i] { proc.recipeUndo.beginNewTransaction ("Move"); recipe.moveChild (i, 0, &proc.recipeUndo); select (0); });
-        m.addItem ("Move to bottom", i < count - 1, false, [this, i, count] { proc.recipeUndo.beginNewTransaction ("Move"); recipe.moveChild (i, count - 1, &proc.recipeUndo); select (count - 1); });
+        m.addItem ("Move to top", i > 0, false, [this, i] { moveOsc (i, 0); });
+        m.addItem ("Move to bottom", i < count - 1, false, [this, i, count] { moveOsc (i, count - 1); });
         m.addSeparator();
         m.addItem ("Delete", count > 1, false, [this] { delOsc(); });
-        m.showMenuAsync (juce::PopupMenu::Options());
+        m.showMenuAsync (juce::PopupMenu::Options().withDeletionCheck (*this));
     }
 
-    void insertOsc (int at)
+    void insertOsc (int at, juce::ValueTree osc = oscToTree (Osc()))
     {
         if (recipe.getNumChildren() >= kMaxOscs) return;
-        proc.recipeUndo.beginNewTransaction ("Add oscillator");
-        recipe.addChild (oscToTree (Osc()), at, &proc.recipeUndo);
+        recipe.addChild (osc, at, tx ("Add oscillator"));
         select (at);
     }
 
@@ -554,30 +545,21 @@ private:
     }
 
     void addOsc() { insertOsc (oscEditor.getIndex()); }
-    void dupOsc()
-    {
-        if (recipe.getNumChildren() >= kMaxOscs) return;
-        const int at = oscEditor.getIndex();
-        proc.recipeUndo.beginNewTransaction ("Duplicate oscillator");
-        recipe.addChild (recipe.getChild (at).createCopy(), at + 1, &proc.recipeUndo);
-        select (at + 1);
-    }
+    void dupOsc() { const int at = oscEditor.getIndex(); insertOsc (at + 1, recipe.getChild (at).createCopy()); }
     void delOsc()
     {
         if (recipe.getNumChildren() <= 1) return;
         const int at = oscEditor.getIndex();
-        proc.recipeUndo.beginNewTransaction ("Delete oscillator");
-        recipe.removeChild (at, &proc.recipeUndo);
-        select (juce::jmin (at, recipe.getNumChildren() - 1));
+        recipe.removeChild (at, tx ("Delete oscillator"));
+        select (at);
     }
-    void moveSel (int d)
+    void moveOsc (int from, int to)
     {
-        const int at = oscEditor.getIndex(), to = at + d;
         if (to < 0 || to >= recipe.getNumChildren()) return;
-        proc.recipeUndo.beginNewTransaction ("Move oscillator");
-        recipe.moveChild (at, to, &proc.recipeUndo);
+        recipe.moveChild (from, to, tx ("Move oscillator"));
         select (to);
     }
+    void moveSel (int d) { const int at = oscEditor.getIndex(); moveOsc (at, at + d); }
 
     void randomize()
     {
@@ -602,8 +584,7 @@ private:
             r.push_back (o);
         }
         proc.loadRecipe (r, "Random " + juce::String::toHexString (rnd.nextInt (0xffff)).toUpperCase());
-        proc.apvts.state.setProperty ("recipeFile", "", nullptr);
-        select (0);
+        forgetRecipeFile();
     }
 
     void openRecipe()
@@ -635,8 +616,7 @@ private:
                 auto file = fc.getResult();
                 if (file == juce::File()) return;
                 file = file.withFileExtension ("xml");
-                proc.recipeUndo.beginNewTransaction ("Rename");
-                recipe.setProperty (ids::name, file.getFileNameWithoutExtension(), &proc.recipeUndo);
+                recipe.setProperty (ids::name, file.getFileNameWithoutExtension(), tx ("Rename"));
                 proc.saveRecipeFile (file);
             });
     }
@@ -665,7 +645,7 @@ private:
         if (FmwsProcessor::legacyRecipeFolder().isDirectory())
             m.addItem ("Show old 'Serum Wavetable Recipes'", [] { FmwsProcessor::legacyRecipeFolder().startAsProcess(); });
         m.addSeparator();
-        m.addItem ("About", [this] { about.setVisible (true); about.toFront (false); });
+        m.addItem ("About", [this] { showAbout(); });
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&menuBtn));
     }
 
@@ -742,15 +722,9 @@ FmwsEditor::FmwsEditor (FmwsProcessor& p) : AudioProcessorEditor (&p), proc (p)
     content->onToggleKeys = [this] (bool on) { setKeysVisible (on); };
     addAndMakeVisible (*content);
 
-    keysVisible = (bool) proc.apvts.state.getProperty ("showKeys", false);
-    content->setKeys (keysVisible);
-
     setResizable (true, true);
-    const int h = baseH + (keysVisible ? keysH : 0);
-    setResizeLimits (baseW * 3 / 4, h * 3 / 4, baseW * 2, h * 2);
-    if (auto* c = getConstrainer()) c->setFixedAspectRatio ((double) baseW / h);
-    const double sc = (double) proc.apvts.state.getProperty ("uiScale", 1.0);
-    setSize (juce::roundToInt (baseW * sc), juce::roundToInt (h * sc));
+    const double sc = (double) proc.apvts.state.getProperty ("uiScale", 0.75); // read first: setting the limits below resizes the window
+    applyLayout ((bool) proc.apvts.state.getProperty ("showKeys", false), sc);
     setWantsKeyboardFocus (true);
     startTimerHz (30);
 }
@@ -761,14 +735,17 @@ float FmwsEditor::scale() const { return (float) getWidth() / (float) baseW; }
 
 void FmwsEditor::setKeysVisible (bool on)
 {
-    keysVisible = on;
     proc.apvts.state.setProperty ("showKeys", on, nullptr);
-    content->setKeys (on);
-    const int h = baseH + (on ? keysH : 0);
-    const float sc = scale();
+    applyLayout (on, scale());
+}
+
+void FmwsEditor::applyLayout (bool keysVisible, double sc)
+{
+    content->setKeys (keysVisible);
+    const int h = baseH + (keysVisible ? keysH : 0);
     if (auto* c = getConstrainer()) c->setFixedAspectRatio ((double) baseW / h);
     setResizeLimits (baseW * 3 / 4, h * 3 / 4, baseW * 2, h * 2);
-    setSize (getWidth(), juce::roundToInt (h * sc));
+    setSize (juce::roundToInt (baseW * sc), juce::roundToInt (h * sc));
 }
 
 void FmwsEditor::paint (juce::Graphics& g) { g.fillAll (theme::bg); }

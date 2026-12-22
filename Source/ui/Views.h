@@ -33,7 +33,6 @@ public:
         modeBtn.setClickingTogglesState (true);
         modeBtn.setToggleState (true, juce::dontSendNotification);
         modeBtn.onClick = [this] { modeBtn.setButtonText (is3D() ? "3D" : "2D"); back.repaint(); repaint(); };
-        modeBtn.getProperties().set ("lit", (int) theme::wave.getARGB());
     }
 
     void setBank (std::shared_ptr<const WavetableBank> b) { bank = std::move (b); back.repaint(); repaint(); }
@@ -193,23 +192,17 @@ private:
         g.setColour (juce::Colours::white);
         g.fillRoundedRectangle (juce::Rectangle<float> (track.getWidth() + 4, 2.5f).withCentre ({ track.getCentreX(), yOf (position) }), 1.0f);
         if (live >= 0)
-            g.fillEllipse (juce::Rectangle<float> (5.0f, 5.0f).withCentre ({ track.getCentreX(), yOf (live) }));
+            theme::dot (g, { track.getCentreX(), yOf (live) });
     }
 
     juce::Path framePath (int frame, juce::Rectangle<float> a, int points) const
     {
-        juce::Path p;
-        p.preallocateSpace (3 * (points + 1));
         const float* d = bank->raw.data() + (size_t) frame * kFrameSize;
         const float scale = (bank->peak > 1.0f ? 1.0f / bank->peak : 1.0f) * a.getHeight() * 0.46f;
-        for (int i = 0; i <= points; ++i)
+        return theme::polyline (points, [&] (int i)
         {
-            const int idx = juce::jmin (kFrameSize - 1, i * kFrameSize / points);
-            const float x = a.getX() + a.getWidth() * (float) i / (float) points;
-            const float y = a.getCentreY() - d[idx] * scale;
-            if (i == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
-        }
-        return p;
+            return juce::Point<float> (a.getX() + a.getWidth() * (float) i / (float) points, a.getCentreY() - d[juce::jmin (kFrameSize - 1, i * kFrameSize / points)] * scale);
+        });
     }
 
     BackLayer back;
@@ -225,8 +218,6 @@ class FunctionPreview : public juce::Component
 {
 public:
     std::function<double (double)> fn;
-    bool unipolar = false;
-    juce::Colour colour = theme::wave;
 
     void paint (juce::Graphics& g) override
     {
@@ -234,17 +225,13 @@ public:
         g.setColour (theme::inset); g.fillRoundedRectangle (r, 3.0f);
         if (! fn) return;
         auto a = r.reduced (4.0f, 4.0f);
-        juce::Path p;
         const int n = juce::jmax (32, (int) a.getWidth() * 2);
-        for (int i = 0; i <= n; ++i)
+        g.setColour (theme::wave);
+        g.strokePath (theme::polyline (n, [&] (int i)
         {
             const double x = (double) i / n;
-            const double y = juce::jlimit (-1.0, 1.0, fn (x));
-            const float py = unipolar ? a.getBottom() - (float) y * a.getHeight() : a.getCentreY() - (float) y * a.getHeight() * 0.5f;
-            const float px = a.getX() + (float) x * a.getWidth();
-            if (i == 0) p.startNewSubPath (px, py); else p.lineTo (px, py);
-        }
-        g.setColour (colour); g.strokePath (p, juce::PathStrokeType (1.3f));
+            return juce::Point<float> (a.getX() + (float) x * a.getWidth(), a.getCentreY() - (float) juce::jlimit (-1.0, 1.0, fn (x)) * a.getHeight() * 0.5f);
+        }), juce::PathStrokeType (1.3f));
     }
 };
 
@@ -276,7 +263,7 @@ public:
             const auto o = treeToOsc (recipe.getChild (i));
             auto row = juce::Rectangle<int> (0, i * rowH, getWidth(), rowH).toFloat();
             const bool sel = i == selected;
-            g.setColour (sel ? juce::Colour (0xff2f4a57) : (i % 2 ? theme::panel : theme::panel.brighter (0.03f)));
+            g.setColour (sel ? theme::selection : (i % 2 ? theme::panel : theme::panel.brighter (0.03f)));
             g.fillRect (row.reduced (0, 0.5f));
             if (sel) { g.setColour (theme::wave); g.fillRect (row.getX(), row.getY() + 1, 2.0f, row.getHeight() - 2); }
             if (i == dragFrom && dragTo >= 0) { g.setColour (juce::Colours::black.withAlpha (0.45f)); g.fillRect (row); continue; }
@@ -380,17 +367,15 @@ public:
     void paint (juce::Graphics& g) override
     {
         auto r = getLocalBounds().toFloat().reduced (0.5f);
-        g.setColour (hover ? juce::Colour (0xff2f4a57) : juce::Colour (0xff253740));
+        g.setColour (hover ? theme::selection : juce::Colour (0xff253740));
         g.fillRoundedRectangle (r, 3.0f);
         g.setColour (theme::wave.withAlpha (0.6f)); g.drawRoundedRectangle (r, 3.0f, 1.0f);
         auto icon = r.removeFromLeft (r.getHeight()).reduced (r.getHeight() * 0.25f);
-        juce::Path w;
-        for (int i = 0; i <= 20; ++i)
+        const auto w = theme::polyline (20, [&] (int i)
         {
-            const float x = icon.getX() + icon.getWidth() * i / 20.0f;
-            const float y = icon.getCentreY() - std::sin (i / 20.0f * juce::MathConstants<float>::twoPi) * icon.getHeight() * 0.42f;
-            if (i == 0) w.startNewSubPath (x, y); else w.lineTo (x, y);
-        }
+            const float t = (float) i / 20.0f;
+            return juce::Point<float> (icon.getX() + icon.getWidth() * (float) i / 20.0f, icon.getCentreY() - std::sin (t * juce::MathConstants<float>::twoPi) * icon.getHeight() * 0.42f);
+        });
         g.setColour (theme::wave); g.strokePath (w, juce::PathStrokeType (1.5f));
         g.setFont (theme::label (12.5f)); g.setColour (theme::text);
         g.drawText (status.isNotEmpty() ? status : "DRAG TO SERUM", r.withTrimmedRight (6), juce::Justification::centredLeft);

@@ -8,7 +8,7 @@
 
 namespace fmws::ids
 {
-#define FMWS_ID(n) static const juce::Identifier n { #n };
+#define FMWS_ID(n) inline const juce::Identifier n { #n };
 FMWS_ID (Recipe) FMWS_ID (Osc) FMWS_ID (name)
 FMWS_ID (shape) FMWS_ID (power) FMWS_ID (harmonic)
 FMWS_ID (fmStart) FMWS_ID (fmEnd) FMWS_ID (fmCurve)
@@ -19,34 +19,39 @@ FMWS_ID (linkFm) FMWS_ID (linkOut) FMWS_ID (invert) FMWS_ID (mute)
 
 namespace fmws
 {
+// Every stored field of an oscillator: its session property, its tag in the original app's XML, and its range.
+// (shape / power share one "Waveshape" byte in the original XML, so they have no tag of their own)
+struct ByteField { const juce::Identifier& id; const char* tag; uint8_t Osc::* member; int max; };
+struct BoolField { const juce::Identifier& id; const char* tag; bool Osc::* member; };
+inline const ByteField kByteFields[] = {
+    { ids::shape,    nullptr,              &Osc::shape,    kNumShapes - 1 },
+    { ids::power,    nullptr,              &Osc::power,    kNumPowers - 1 },
+    { ids::harmonic, "Harmonic",           &Osc::harmonic, 255 },
+    { ids::fmStart,  "StartingFeedNext",   &Osc::fmStart,  255 },
+    { ids::fmEnd,    "EndingFeedNext",     &Osc::fmEnd,    255 },
+    { ids::fmCurve,  "FeedNextMorphShape", &Osc::fmCurve,  kNumCurves - 1 },
+    { ids::outStart, "StartingFeedOut",    &Osc::outStart, 255 },
+    { ids::outEnd,   "EndingFeedOut",      &Osc::outEnd,   255 },
+    { ids::outCurve, "FeedOutMorphShape",  &Osc::outCurve, kNumCurves - 1 } };
+inline const BoolField kBoolFields[] = {
+    { ids::linkFm,  "EqualFeedNext", &Osc::linkFm },
+    { ids::linkOut, "EqualFeedOut",  &Osc::linkOut },
+    { ids::invert,  "PhaseInvert",   &Osc::phaseInvert },
+    { ids::mute,    "Mute",          &Osc::mute } }; // not in the original app, which skips unknown tags
+
 inline juce::ValueTree oscToTree (const Osc& o)
 {
     juce::ValueTree t (ids::Osc);
-    t.setProperty (ids::shape, o.shape, nullptr);       t.setProperty (ids::power, o.power, nullptr);
-    t.setProperty (ids::harmonic, o.harmonic, nullptr);
-    t.setProperty (ids::fmStart, o.fmStart, nullptr);   t.setProperty (ids::fmEnd, o.fmEnd, nullptr);
-    t.setProperty (ids::fmCurve, o.fmCurve, nullptr);
-    t.setProperty (ids::outStart, o.outStart, nullptr); t.setProperty (ids::outEnd, o.outEnd, nullptr);
-    t.setProperty (ids::outCurve, o.outCurve, nullptr);
-    t.setProperty (ids::linkFm, o.linkFm, nullptr);     t.setProperty (ids::linkOut, o.linkOut, nullptr);
-    t.setProperty (ids::invert, o.phaseInvert, nullptr); t.setProperty (ids::mute, o.mute, nullptr);
+    for (auto& f : kByteFields) t.setProperty (f.id, o.*f.member, nullptr);
+    for (auto& f : kBoolFields) t.setProperty (f.id, o.*f.member, nullptr);
     return t;
 }
 
 inline Osc treeToOsc (const juce::ValueTree& t)
 {
-    auto b = [&] (const juce::Identifier& id, int lo, int hi, int def)
-    { return (uint8_t) juce::jlimit (lo, hi, (int) t.getProperty (id, def)); };
-    Osc o;
-    o.shape = b (ids::shape, 0, kNumShapes - 1, 0);       o.power = b (ids::power, 0, kNumPowers - 1, 0);
-    o.harmonic = b (ids::harmonic, 0, 255, 0);
-    o.fmStart = b (ids::fmStart, 0, 255, 0);             o.fmEnd = b (ids::fmEnd, 0, 255, 0);
-    o.fmCurve = b (ids::fmCurve, 0, kNumCurves - 1, 0);
-    o.outStart = b (ids::outStart, 0, 255, 0);           o.outEnd = b (ids::outEnd, 0, 255, 0);
-    o.outCurve = b (ids::outCurve, 0, kNumCurves - 1, 0);
-    o.linkFm = (bool) t.getProperty (ids::linkFm, true);  o.linkOut = (bool) t.getProperty (ids::linkOut, true);
-    o.phaseInvert = (bool) t.getProperty (ids::invert, false);
-    o.mute = (bool) t.getProperty (ids::mute, false);
+    Osc o; // missing properties keep the defaults
+    for (auto& f : kByteFields) o.*f.member = (uint8_t) juce::jlimit (0, f.max, (int) t.getProperty (f.id, o.*f.member));
+    for (auto& f : kBoolFields) o.*f.member = (bool) t.getProperty (f.id, o.*f.member);
     return o;
 }
 
@@ -71,23 +76,14 @@ inline std::unique_ptr<juce::XmlElement> recipeToLegacyXml (const Recipe& rec, c
     if (name.isNotEmpty()) root->setAttribute ("Name", name); // the old app ignores attributes
     auto add = [] (juce::XmlElement* p, const char* tag, const juce::String& v)
     { p->createNewChildElement (tag)->addTextElement (v); };
-    auto tf = [] (bool b) { return juce::String (b ? "True" : "False"); };
     for (auto& o : rec)
     {
         auto* e = root->createNewChildElement ("Osc");
         add (e, "Waveshape", juce::String (o.legacyWaveshape())); // new shapes fall back to a sine in the original app
         if (! o.isLegacyShape()) add (e, "Shape", shapeName (o.shape));
-        add (e, "Harmonic", juce::String (o.harmonic));
-        add (e, "StartingFeedNext", juce::String (o.fmStart));
-        add (e, "EndingFeedNext", juce::String (o.fmEnd));
-        add (e, "FeedNextMorphShape", juce::String (o.fmCurve));
-        add (e, "StartingFeedOut", juce::String (o.outStart));
-        add (e, "EndingFeedOut", juce::String (o.outEnd));
-        add (e, "FeedOutMorphShape", juce::String (o.outCurve));
-        add (e, "EqualFeedNext", tf (o.linkFm));
-        add (e, "EqualFeedOut", tf (o.linkOut));
-        add (e, "PhaseInvert", tf (o.phaseInvert));
-        if (o.mute) add (e, "Mute", "True"); // new field, unknown tags are skipped by the old app
+        for (auto& f : kByteFields) if (f.tag != nullptr) add (e, f.tag, juce::String (o.*f.member));
+        for (auto& f : kBoolFields)
+            if (f.member != &Osc::mute || o.mute) add (e, f.tag, o.*f.member ? "True" : "False");
     }
     return root;
 }
@@ -105,25 +101,15 @@ inline bool legacyXmlToRecipe (const juce::XmlElement& root, Recipe& out, juce::
         {
             const auto t = p->getAllSubText().trim();
             const int v = juce::jlimit (0, 255, t.getIntValue());
-            const bool b = t.equalsIgnoreCase ("true");
             const auto tag = p->getTagName();
-            if      (tag == "Waveshape")          o.setLegacyWaveshape (juce::jmin (v, kNumLegacyShapes * 5 - 1));
+            if (tag == "Waveshape") o.setLegacyWaveshape (juce::jmin (v, kNumLegacyShapes * 5 - 1));
             else if (tag == "Shape")
             {
                 for (int k = kNumLegacyShapes; k < kNumShapes; ++k)
                     if (t == shapeName (k)) o.shape = (uint8_t) k; // power stays as read from Waveshape
             }
-            else if (tag == "Harmonic")           o.harmonic = (uint8_t) v;
-            else if (tag == "StartingFeedNext")   o.fmStart = (uint8_t) v;
-            else if (tag == "EndingFeedNext")     o.fmEnd = (uint8_t) v;
-            else if (tag == "FeedNextMorphShape") o.fmCurve = (uint8_t) juce::jmin (v, kNumCurves - 1);
-            else if (tag == "StartingFeedOut")    o.outStart = (uint8_t) v;
-            else if (tag == "EndingFeedOut")      o.outEnd = (uint8_t) v;
-            else if (tag == "FeedOutMorphShape")  o.outCurve = (uint8_t) juce::jmin (v, kNumCurves - 1);
-            else if (tag == "EqualFeedNext")      o.linkFm = b;
-            else if (tag == "EqualFeedOut")       o.linkOut = b;
-            else if (tag == "PhaseInvert")        o.phaseInvert = b;
-            else if (tag == "Mute")               o.mute = b;
+            for (auto& f : kByteFields) if (f.tag != nullptr && tag == f.tag) o.*f.member = (uint8_t) juce::jmin (v, f.max);
+            for (auto& f : kBoolFields) if (tag == f.tag) o.*f.member = t.equalsIgnoreCase ("true");
         }
         out.push_back (o);
         if ((int) out.size() >= kMaxOscs) break;

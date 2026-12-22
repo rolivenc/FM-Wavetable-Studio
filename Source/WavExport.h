@@ -12,7 +12,6 @@ struct ExportOptions
     int numFrames = kNumFrames;   // 1..256, frames are resampled evenly from the 256 rendered
     bool normalize = true;        // peak to 0 dBFS like Serum's own exports
     bool removeDc = false;        // per-frame DC removal (off = identical shape to the original app)
-    int interpolationFlag = 0;    // Serum clm flag: 0 none(as Serum writes) 1 linear 2-4 spectral
 };
 
 inline juce::MemoryBlock makeSerumWav (const float* frames256, int renderedFrames, const ExportOptions& opt)
@@ -39,8 +38,7 @@ inline juce::MemoryBlock makeSerumWav (const float* frames256, int renderedFrame
     auto u16 = [&] (uint16_t v) { out.writeShort ((short) v); };
     auto tag = [&] (const char* t) { out.write (t, 4); };
 
-    juce::String clmText = "<!>2048 " + juce::String (juce::jlimit (0, 4, opt.interpolationFlag)) + "1000000 wavetable (www.xferrecords.com)";
-    const auto clm = clmText.toStdString();
+    const std::string clm = "<!>2048 01000000 wavetable (www.xferrecords.com)"; // the 0: no interpolation between frames, as Serum writes it
     const uint32_t clmSize = (uint32_t) clm.size();
     const uint32_t clmPadded = clmSize + (clmSize & 1);
     const uint32_t dataBytes = (uint32_t) (data.size() * sizeof (float));

@@ -28,12 +28,12 @@ private:
     class Content;
     void timerCallback() override;
     float scale() const;
+    void applyLayout (bool keysVisible, double uiScale);
 
     FmwsProcessor& proc;
     fmws::FmwsLookAndFeel lnf;
     std::unique_ptr<Content> content;
     juce::TooltipWindow tooltips { this, 2500 }; // hints appear after hovering ~2.5 s
-    bool keysVisible = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FmwsEditor)
 };

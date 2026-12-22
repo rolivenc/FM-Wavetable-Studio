@@ -60,6 +60,17 @@ public:
     void toggleFavorite (const juce::File& f)
     {
         if (isFavorite (f)) favorites.removeString (f.getFullPathName()); else favorites.add (f.getFullPathName());
+        saveFavorites();
+    }
+    // a renamed recipe stays a favorite
+    void favoriteMoved (const juce::File& from, const juce::File& to)
+    {
+        if (const int i = favorites.indexOf (from.getFullPathName()); i >= 0) { favorites.set (i, to.getFullPathName()); saveFavorites(); }
+    }
+
+private:
+    void saveFavorites() const
+    {
         FmwsProcessor::favoritesFile().getParentDirectory().createDirectory();
         FmwsProcessor::favoritesFile().replaceWithText (favorites.joinIntoString ("\n"));
     }
@@ -68,15 +79,15 @@ public:
 // ---------------------------------------------------------------------------
 // Renders small previews (16 frames) in the background, cached by file + date.
 // ---------------------------------------------------------------------------
-class ThumbCache : private juce::Thread
+class ThumbCache : private juce::Thread, private juce::AsyncUpdater
 {
 public:
     static constexpr int kFrames = 16, kPoints = 256;
     using Thumb = std::vector<float>; // kFrames * kPoints
     std::function<void()> onReady;    // called on the message thread
 
-    ThumbCache() : juce::Thread ("FMWS thumbs") { startThread (juce::Thread::Priority::normal); }
-    ~ThumbCache() override { stopThread (2000); }
+    ThumbCache() : juce::Thread ("FMWS thumbs") {}
+    ~ThumbCache() override { stopThread (2000); cancelPendingUpdate(); }
 
     std::shared_ptr<const Thumb> get (const juce::File& f)
     {
@@ -84,12 +95,14 @@ public:
         const juce::ScopedLock sl (lock);
         auto it = cache.find (key);
         if (it != cache.end()) return it->second;
-        if (! queue.contains (f.getFullPathName())) { queue.add (f.getFullPathName()); notify(); }
+        if (! queue.contains (f.getFullPathName())) { queue.add (f.getFullPathName()); startThread (juce::Thread::Priority::normal); notify(); } // started by the first request
         return nullptr;
     }
 
 private:
     static juce::String keyOf (const juce::File& f) { return f.getFullPathName() + "|" + juce::String (f.getLastModificationTime().toMilliseconds()); }
+
+    void handleAsyncUpdate() override { if (onReady) onReady(); }
 
     void run() override
     {
@@ -97,7 +110,7 @@ private:
         {
             juce::String path;
             { const juce::ScopedLock sl (lock); if (! queue.isEmpty()) { path = queue[0]; queue.remove (0); } }
-            if (path.isEmpty()) { wait (200); continue; }
+            if (path.isEmpty()) { wait (-1); continue; }
 
             juce::File f (path);
             auto thumb = std::make_shared<Thumb> ((size_t) kFrames * kPoints, 0.0f);
@@ -115,7 +128,7 @@ private:
                 }
             }
             { const juce::ScopedLock sl (lock); cache[keyOf (f)] = thumb; }
-            juce::MessageManager::callAsync ([this] { if (onReady) onReady(); });
+            triggerAsyncUpdate(); // cancelled in the destructor, so it can't fire after the browser is gone
         }
     }
 
@@ -134,13 +147,12 @@ inline void drawThumb (juce::Graphics& g, juce::Rectangle<float> r, const ThumbC
     {
         const float k = (float) fr / (nf - 1);
         auto a = front.translated (dx * k, -dy * k);
-        juce::Path p;
-        for (int i = 0; i < np; i += big ? 1 : 2)
+        const int step = big ? 1 : 2;
+        const auto p = theme::polyline ((np - 1) / step, [&] (int n)
         {
-            const float x = a.getX() + a.getWidth() * (float) i / (np - 1);
-            const float y = a.getCentreY() - (*t)[(size_t) (fr * np + i)] * a.getHeight() * 0.46f;
-            if (i == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
-        }
+            const int i = n * step;
+            return juce::Point<float> (a.getX() + a.getWidth() * (float) i / (np - 1), a.getCentreY() - (*t)[(size_t) (fr * np + i)] * a.getHeight() * 0.46f);
+        });
         const bool first = fr == 0;
         g.setColour (first ? theme::wave : theme::wave.withAlpha (0.10f + 0.12f * (1.0f - k)));
         g.strokePath (p, juce::PathStrokeType (first ? (big ? 1.5f : 1.1f) : 1.0f));
@@ -151,17 +163,13 @@ inline void drawThumb (juce::Graphics& g, juce::Rectangle<float> r, const ThumbC
 class RecipeBrowser : public juce::Component, private juce::ListBoxModel, private juce::Timer
 {
 public:
-    std::function<void()> onClose;
     std::function<void()> onLoaded;
 
     explicit RecipeBrowser (FmwsProcessor& p) : proc (p)
     {
         search.setTextToShowWhenEmpty ("Search recipes", theme::textDim);
         search.setFont (theme::regular (14.0f));
-        search.setColour (juce::TextEditor::backgroundColourId, theme::inset);
-        search.setColour (juce::TextEditor::textColourId, theme::text);
-        search.setColour (juce::TextEditor::outlineColourId, theme::panelEdge);
-        search.setColour (juce::TextEditor::focusedOutlineColourId, theme::waveBlue);
+        theme::styleEditor (search);
         search.setIndents (8, 5);
         search.onTextChange = [this] { refilter(); };
         search.onEscapeKey = [this] { close(); };
@@ -183,7 +191,6 @@ public:
         btn (refreshBtn, {}, [this] { rescan(); });
 
         thumbs.onReady = [this] { list.repaint(); repaint (previewArea); };
-        startTimerHz (4);
     }
 
     void open()
@@ -193,7 +200,8 @@ public:
         selectFile (proc.currentRecipeFile());
         search.grabKeyboardFocus();
     }
-    void close() { setVisible (false); if (onClose) onClose(); }
+    void close() { setVisible (false); }
+    void visibilityChanged() override { if (isVisible()) startTimerHz (4); else stopTimer(); } // watches for newly saved recipes
 
     // header arrows: step through the current list without opening the browser
     void step (int d)
@@ -219,18 +227,19 @@ public:
 
         // pack list
         int y = packArea.getY() + 26;
-        for (int i = 0; i < packNames.size(); ++i)
-        {
-            auto row = juce::Rectangle<int> (packArea.getX() + 4, y, packArea.getWidth() - 8, 24);
-            const bool sel = i == selectedPack;
-            if (sel) { g.setColour (juce::Colour (0xff2f4a57)); g.fillRoundedRectangle (row.toFloat(), 3.0f); }
-            g.setColour (sel ? juce::Colours::white : theme::text.withAlpha (0.85f));
-            g.setFont (i < 2 ? theme::label (13.0f) : theme::regular (13.5f));
-            g.drawText (packNames[i], row.reduced (8, 0), juce::Justification::centredLeft, true);
-            g.setFont (theme::thin (12.0f)); g.setColour (theme::textDim);
-            g.drawText (juce::String (packCount (i)), row.reduced (8, 0), juce::Justification::centredRight);
-            y += 26;
-        }
+        if (g.clipRegionIntersects (packArea)) // counting recipes is the slow part, so skip it when only the preview repaints
+            for (int i = 0; i < packNames.size(); ++i)
+            {
+                auto row = juce::Rectangle<int> (packArea.getX() + 4, y, packArea.getWidth() - 8, 24);
+                const bool sel = i == selectedPack;
+                if (sel) { g.setColour (theme::selection); g.fillRoundedRectangle (row.toFloat(), 3.0f); }
+                g.setColour (sel ? juce::Colours::white : theme::text.withAlpha (0.85f));
+                g.setFont (i < 2 ? theme::label (13.0f) : theme::regular (13.5f));
+                g.drawText (packNames[i], row.reduced (8, 0), juce::Justification::centredLeft, true);
+                g.setFont (theme::thin (12.0f)); g.setColour (theme::textDim);
+                g.drawText (juce::String (packCount (i)), row.reduced (8, 0), juce::Justification::centredRight);
+                y += 26;
+            }
 
         // preview
         auto pv = previewArea.toFloat().reduced (12, 10);
@@ -305,14 +314,14 @@ private:
         if (row < 0 || row >= visible.size()) return;
         const auto& e = lib.entries.getReference (visible[row]);
         auto r = juce::Rectangle<float> (0, 0, (float) w, (float) h).reduced (2, 1);
-        if (selected) { g.setColour (juce::Colour (0xff2f4a57)); g.fillRoundedRectangle (r, 3.0f); }
+        if (selected) { g.setColour (theme::selection); g.fillRoundedRectangle (r, 3.0f); }
         else if (row % 2) { g.setColour (juce::Colours::white.withAlpha (0.02f)); g.fillRect (r); }
 
         // favourite star
         auto star = r.removeFromLeft (24);
         juce::Path s; s.addStar (star.getCentre(), 5, 3.0f, 7.0f, 0.0f);
         const bool fav = lib.isFavorite (e.file);
-        g.setColour (fav ? juce::Colour (0xffffc94d) : theme::textDim.withAlpha (0.35f));
+        g.setColour (fav ? theme::amber : theme::textDim.withAlpha (0.35f));
         if (fav) g.fillPath (s); else g.strokePath (s, juce::PathStrokeType (1.0f));
 
         // tiny thumbnail
@@ -370,7 +379,7 @@ private:
         m.addItem ("Show in folder", [e] { e.file.revealToUser(); });
         m.addSeparator();
         m.addItem ("Delete (move to Trash)", [this, row] { deleteRow (row); });
-        m.showMenuAsync (juce::PopupMenu::Options());
+        m.showMenuAsync (juce::PopupMenu::Options().withDeletionCheck (*this));
     }
 
     void rename (const RecipeEntry& e)
@@ -379,17 +388,17 @@ private:
         aw->addTextEditor ("name", e.name);
         aw->addButton ("Rename", 1, juce::KeyPress (juce::KeyPress::returnKey));
         aw->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-        aw->enterModalState (true, juce::ModalCallbackFunction::create ([this, aw, e] (int r)
+        aw->enterModalState (true, juce::ModalCallbackFunction::create ([safe = SafePointer<RecipeBrowser> (this), this, aw, e] (int r)
         {
-            if (r != 1) return;
+            if (r != 1 || safe == nullptr) return; // the editor may have closed meanwhile
             const auto newName = juce::File::createLegalFileName (aw->getTextEditorContents ("name").trim());
             if (newName.isEmpty() || newName == e.name) return;
             auto target = e.file.getSiblingFile (newName + ".xml");
             if (target.exists()) return;
-            const bool wasCurrent = e.file == proc.currentRecipeFile();
             if (auto xml = juce::XmlDocument::parse (e.file)) { xml->setAttribute ("Name", newName); xml->writeTo (e.file); }
-            e.file.moveFileTo (target);
-            if (wasCurrent) proc.loadRecipeFile (target);
+            if (! e.file.moveFileTo (target)) return;
+            lib.favoriteMoved (e.file, target);
+            proc.recipeFileRenamed (e.file, target);
             rescan(); selectFile (target);
         }), true);
     }
@@ -400,7 +409,7 @@ private:
         const auto f = lib.entries[visible[row]].file;
         juce::NativeMessageBox::showOkCancelBox (juce::MessageBoxIconType::QuestionIcon, "Delete recipe",
             "Move \"" + f.getFileNameWithoutExtension() + "\" to the Trash?", this,
-            juce::ModalCallbackFunction::create ([this, f] (int ok) { if (ok) { f.moveToTrash(); rescan(); } }));
+            juce::ModalCallbackFunction::create ([safe = SafePointer<RecipeBrowser> (this), this, f] (int ok) { if (ok && safe != nullptr) { f.moveToTrash(); rescan(); } }));
     }
 
     void importOld()

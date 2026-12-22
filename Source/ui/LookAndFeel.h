@@ -7,12 +7,12 @@ namespace fmws
 // geometry shared by the knob drawing and ModKnob's mod rings
 struct KnobGeom
 {
-    juce::Point<float> c; float r, body, modR, valR;
+    juce::Point<float> c; float r, body, valR;
     static KnobGeom of (juce::Rectangle<float> b)
     {
         KnobGeom k; k.c = b.getCentre();
         k.r = juce::jmin (b.getWidth(), b.getHeight()) * 0.5f - 1.0f;
-        k.body = k.r * 0.60f; k.modR = k.r * 0.80f; k.valR = k.r * 0.96f;
+        k.body = k.r * 0.60f; k.valR = k.r * 0.96f;
         return k;
     }
     static constexpr float a0 = juce::MathConstants<float>::pi * 1.22f, a1 = juce::MathConstants<float>::pi * 2.78f;
@@ -32,7 +32,7 @@ public:
         setColour (juce::ComboBox::arrowColourId, textDim);
         setColour (juce::PopupMenu::backgroundColourId, juce::Colour (0xff1c2226));
         setColour (juce::PopupMenu::textColourId, text);
-        setColour (juce::PopupMenu::highlightedBackgroundColourId, juce::Colour (0xff2f4a57));
+        setColour (juce::PopupMenu::highlightedBackgroundColourId, selection);
         setColour (juce::PopupMenu::highlightedTextColourId, juce::Colours::white);
         setColour (juce::PopupMenu::headerTextColourId, green);
         setColour (juce::TextButton::buttonColourId, panelHi);

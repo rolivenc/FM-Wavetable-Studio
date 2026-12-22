@@ -50,6 +50,14 @@ static void referenceRender (const Recipe& recipe, float* out)
     }
 }
 
+// level of one frequency in the left channel, skipping the first tenth or so (the attack)
+static double levelAt (const juce::AudioBuffer<float>& b, double hz, double sr, int from)
+{
+    double re = 0, im = 0;
+    for (int i = from; i < b.getNumSamples(); ++i) { const double ph = kTwoPi * hz * i / sr; re += b.getSample (0, i) * std::cos (ph); im += b.getSample (0, i) * std::sin (ph); }
+    return std::sqrt (re * re + im * im) / (b.getNumSamples() - from);
+}
+
 static Recipe randomRecipe (std::mt19937& g, int n)
 {
     Recipe r ((size_t) n);
@@ -209,7 +217,7 @@ int main()
         for (int i = 0; i < 48000; ++i) { fin &= std::isfinite (buf.getSample (0, i)); pk = std::max (pk, std::abs (buf.getSample (0, i))); }
         CHECK (fin && pk > 0.3f && pk < 2.0f, "synth output bad: finite=%d peak=%g", (int) fin, pk);
         // DFT probe at an alias frequency of the 13th harmonic (13*2093 = 27209 -> folds to 20791 Hz)
-        auto mag = [&] (double hz) { double re = 0, im = 0; for (int i = 4800; i < 48000; ++i) { const double ph = kTwoPi * hz * i / 48000.0; re += buf.getSample (0, i) * std::cos (ph); im += buf.getSample (0, i) * std::sin (ph); } return std::sqrt (re * re + im * im) / 43200.0; };
+        auto mag = [&] (double hz) { return levelAt (buf, hz, 48000.0, 4800); };
         const double fund = mag (juce::MidiMessage::getMidiNoteInHertz (96)), alias = mag (48000.0 - 13 * juce::MidiMessage::getMidiNoteInHertz (96));
         CHECK (alias < fund * 0.003, "aliasing: fundamental %g alias %g", fund, alias);
         std::printf ("synth: C7 square fundamental %.4f, alias probe %.6f\n", fund, alias);
@@ -218,7 +226,7 @@ int main()
         WavetableSynth s2; s2.prepare (44100); s2.setBank (&bank); s2.setParams (sp);
         juce::AudioBuffer<float> b2 (2, 44100); b2.clear();
         s2.noteOn (52, 1.0f); s2.render (b2, 0, 44100);
-        auto mag2 = [&] (double hz) { double re = 0, im = 0; for (int i = 4410; i < 44100; ++i) { const double ph = kTwoPi * hz * i / 44100.0; re += b2.getSample (0, i) * std::cos (ph); im += b2.getSample (0, i) * std::sin (ph); } return std::sqrt (re * re + im * im) / 39690.0; };
+        auto mag2 = [&] (double hz) { return levelAt (b2, hz, 44100.0, 4410); };
         const double fE = juce::MidiMessage::getMidiNoteInHertz (52);
         const double h1 = mag2 (fE), h91 = mag2 (91 * fE), h111 = mag2 (111 * fE); // ~15 kHz and ~18.3 kHz
         CHECK (h91 > h1 / 91 * 0.7 && h111 > h1 / 111 * 0.6, "E3 top end missing: h1 %g h91 %g h111 %g", h1, h91, h111);
@@ -231,13 +239,26 @@ int main()
             s3.noteOn (note, 1.0f); s3.render (b3, 0, 11025);
             const double f0 = juce::MidiMessage::getMidiNoteInHertz (note);
             int h = (int) (18000.0 / f0); if (h % 2 == 0) --h; // squares have odd harmonics
-            auto m = [&] (double hz) { double re = 0, im = 0; for (int i = 2205; i < 11025; ++i) { const double ph = kTwoPi * hz * i / 44100.0; re += b3.getSample (0, i) * std::cos (ph); im += b3.getSample (0, i) * std::sin (ph); } return std::sqrt (re * re + im * im) / 8820.0; };
+            auto m = [&] (double hz) { return levelAt (b3, hz, 44100.0, 2205); };
             const double ratio = (m (h * f0) / m (f0)) * h; // 1.0 = perfect
             if (ratio < worstRatio) { worstRatio = ratio; worstNote = note; }
         }
         CHECK (worstRatio > 0.6, "note %d loses its top end (ratio %g)", worstNote, worstRatio);
         std::printf ("synth: worst top-end ratio over C2..C6 = %.2f (note %d), 1.0 = perfect\n", worstRatio, worstNote);
         std::printf ("synth: E3 square h91/h1 = %.4f (ideal %.4f), h111/h1 = %.4f (ideal %.4f)\n", h91 / h1, 1.0 / 91, h111 / h1, 1.0 / 111);
+    }
+
+    // 9b. a very high note with stacked pitch modulation runs faster than the sample rate: it must not read outside the table
+    {
+        WavetableBank bank; bank.raw.resize (table.size());
+        renderTable (defaultRecipe(), bank.raw.data()); bank.build ([] { return false; });
+        WavetableSynth syn; syn.prepare (44100); syn.setBank (&bank);
+        SynthParams sp; sp.position = 1.0f; sp.transpose = 24.0f; sp.modWheel = 1.0f; sp.gain = 1.0f;
+        sp.mods[0] = { srcModWheel, dstPitch, 1.0f }; sp.mods[1] = { srcVelocity, dstPitch, 1.0f };
+        syn.setParams (sp); syn.noteOn (120, 1.0f);
+        juce::AudioBuffer<float> buf (2, 512); float pk = 0;
+        for (int k = 0; k < 400; ++k) { buf.clear(); syn.render (buf, 0, 512); pk = std::max (pk, buf.getMagnitude (0, 512)); }
+        CHECK (std::isfinite (pk) && pk < 1.5f, "extreme pitch reads outside the table: peak %g", pk);
     }
 
     // 10. modulation: ENV 2 and LFO move the table position, mod wheel scales level

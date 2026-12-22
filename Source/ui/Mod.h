@@ -88,10 +88,7 @@ private:
     {
         e.setFont (theme::value (13.0f));
         e.setJustification (juce::Justification::centredLeft);
-        e.setColour (juce::TextEditor::backgroundColourId, theme::inset);
-        e.setColour (juce::TextEditor::textColourId, theme::text);
-        e.setColour (juce::TextEditor::outlineColourId, theme::panelEdge);
-        e.setColour (juce::TextEditor::focusedOutlineColourId, theme::waveBlue);
+        theme::styleEditor (e);
         e.setIndents (6, 3);
         e.setSelectAllWhenFocused (true);
     }
@@ -119,24 +116,26 @@ private:
                 const int s = m.source;
                 auto apply = [this, r, s]
                 {
+                    if (slider == nullptr) return; // the editor (and its ModHost) closed under us
                     auto t = r->amount.getText().retainCharacters ("-+.0123456789");
                     if (t.isEmpty()) return;
                     const float v = juce::jlimit (-1.0f, 1.0f, t.getFloatValue() / 100.0f);
                     host->beginGesture(); host->setAmount (s, modTarget, v);
                     r->amount.setText (pctText (v), false);
-                    if (slider) slider->repaint();
+                    slider->repaint();
                 };
                 r->amount.onReturnKey = apply;
                 r->amount.onFocusLost = apply;
                 r->bi.setClickingTogglesState (true);
                 r->bi.setToggleState (m.bipolar, juce::dontSendNotification);
                 r->bi.setTooltip ("Bipolar");
-                r->bi.onClick = [this, r, s] { host->setBipolar (s, modTarget, r->bi.getToggleState()); if (slider) slider->repaint(); };
+                r->bi.onClick = [this, r, s] { if (slider == nullptr) return; host->setBipolar (s, modTarget, r->bi.getToggleState()); slider->repaint(); };
                 juce::Component::SafePointer<ValuePanel> safeSelf (this); // made out here: MSVC can't form it inside a nested lambda
                 r->del.onClick = [this, s, safeSelf]
                 {
+                    if (slider == nullptr) return;
                     host->remove (s, modTarget);
-                    if (slider) slider->repaint();
+                    slider->repaint();
                     juce::MessageManager::callAsync ([safeSelf]
                         { if (auto* p = safeSelf.getComponent()) { p->rebuildMods(); p->resized(); p->repaint(); } });
                 };
@@ -168,9 +167,16 @@ public:
     juce::String title;
     void mouseDown (const juce::MouseEvent& e) override
     {
-        if (e.mods.isPopupMenu()) { showValuePanel (*this, title.isNotEmpty() ? title : getName()); return; }
+        panelClick = e.mods.isPopupMenu();
+        if (panelClick) { openPanel(); return; }
         juce::Slider::mouseDown (e);
     }
+    // Slider still remembers the previous drag, so a right-click that moves a pixel would turn the knob
+    void mouseDrag (const juce::MouseEvent& e) override { if (! panelClick) juce::Slider::mouseDrag (e); }
+protected:
+    virtual void openPanel() { showValuePanel (*this, title.isNotEmpty() ? title : getName()); }
+private:
+    bool panelClick = false;
 };
 
 // --------------------------------------------------------------------------
@@ -279,9 +285,8 @@ public:
         ringDrag = false;
         if (target >= 0 && host != nullptr)
         {
-            if (e.mods.isPopupMenu()) { showValuePanel (*this, label, host, target); return; }
             const int s = ringHit (e.position);
-            if (s >= 0)
+            if (s >= 0 && ! e.mods.isPopupMenu())
             {
                 ringDrag = true; activeSource = s;
                 for (auto& m : host->modsFor (target)) if (m.source == s) ringStart = m.amount;
@@ -322,6 +327,12 @@ public:
     const int target;
 
 private:
+    void openPanel() override
+    {
+        if (target >= 0 && host != nullptr) showValuePanel (*this, label, host, target);
+        else TypeKnob::openPanel();
+    }
+
     juce::Rectangle<float> knobArea() const
     {
         auto b = getLocalBounds().toFloat().withTrimmedBottom (13);
@@ -370,7 +381,7 @@ private:
             // a handle at the far end you can see and grab
             const float endA = angle (m.amount >= 0 ? hi : lo);
             const auto dir = juce::Point<float> (std::sin (endA), -std::cos (endA));
-            g.fillEllipse (juce::Rectangle<float> (hot ? 6.0f : 4.5f, hot ? 6.0f : 4.5f).withCentre (k.c + dir * rad));
+            theme::dot (g, k.c + dir * rad, hot ? 6.0f : 4.5f);
         }
     }
 
@@ -394,19 +405,13 @@ public:
         auto a = r.reduced (5, 6);
         const int shape = getShape();
         auto val = [shape] (double ph) { return shape == lfoSampleHold ? (float) std::sin (std::floor (ph * 6) * 2.1) : lfoValue (shape, ph, 0); };
-        juce::Path p;
-        for (int i = 0; i <= 64; ++i)
-        {
-            const double ph = i / 64.0;
-            const float x = a.getX() + a.getWidth() * (float) ph, y = a.getCentreY() - val (ph) * a.getHeight() * 0.5f;
-            if (i == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
-        }
+        auto at = [&] (double ph) { return juce::Point<float> (a.getX() + a.getWidth() * (float) ph, a.getCentreY() - val (ph) * a.getHeight() * 0.5f); };
+        const auto p = theme::polyline (64, [&] (int i) { return at (i / 64.0); });
         g.setColour (theme::modColour (srcLfo).withAlpha (0.85f)); g.strokePath (p, juce::PathStrokeType (1.4f));
         if (getPhase)
         {
-            const float ph = getPhase();
             g.setColour (juce::Colours::white);
-            g.fillEllipse (juce::Rectangle<float> (5, 5).withCentre ({ a.getX() + a.getWidth() * ph, a.getCentreY() - val (ph) * a.getHeight() * 0.5f }));
+            theme::dot (g, at (getPhase()));
         }
     }
 };
@@ -446,7 +451,7 @@ public:
         else if (t < adsr[0] + adsr[1]) x = geo.xA + (geo.xD - geo.xA) * (t - adsr[0]) / juce::jmax (0.001f, adsr[1]);
         else                            x = geo.xD + (geo.xS - geo.xD) * 0.5f; // holding at sustain
         g.setColour (juce::Colours::white);
-        g.fillEllipse (juce::Rectangle<float> (5, 5).withCentre ({ x, a.getBottom() - lvl * a.getHeight() }));
+        theme::dot (g, { x, a.getBottom() - lvl * a.getHeight() });
     }
 
 private:

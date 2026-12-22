@@ -27,12 +27,12 @@ constexpr int kNumPowers   = 5;    // 1, /10, /100, /1,000, /10,000
 constexpr int kNumCurves   = 10;
 constexpr int kMaxOscs     = 64;
 constexpr double kFmIndex  = 300.0; // phase-mod depth used by the original
-constexpr double kTwoPi    = 6.283185307179586476925286766559;
-constexpr double kPi       = 3.1415926535897932384626433832795;
+constexpr double kTwoPi    = sk::twoPi;
+constexpr double kPi       = sk::pi;
 
 struct Osc
 {
-    uint8_t shape        = 0;    // 0..35
+    uint8_t shape        = 0;    // 0..kNumShapes - 1
     uint8_t power        = 0;    // 0..4  -> divide by 10^power
     uint8_t harmonic     = 0;    // 0..255 -> harmonic number (value + 1)
     uint8_t fmStart      = 0;    // "Feed Next" start (0..255)
@@ -117,15 +117,24 @@ inline double wrapPhase (double x)
 // fmod (y, 2pi) for y in [0, 4pi): one subtraction, bit-identical (Sterbenz)
 inline double wrapOnce (double y) { return y >= kTwoPi ? y - kTwoPi : y; }
 
+// building blocks shared by several shapes
+inline double tri (double x)               { return (std::abs (x / kPi - 1) - .5) * -2; }       // triangle that starts at -1
+inline double stepped (double x, double n) { return std::floor (x * n / kPi) * kPi / n; }       // phase held in n steps per half cycle (LoFi)
+inline double cube (double v)              { return v * v * v; }
+template <typename Fn> inline double octaves (Fn f) { return (f (1) + f (2) + f (4)) * (1.0 / 3); } // f (k) = the shape at k times the pitch
+inline const double kPosTriOffset[4] = { std::pow (0.5, 1.0 / 2.0), std::pow (0.5, 1.0 / 3.0), 0.25, 0.125 }; // phase offsets of the "pos Tri" shapes
+
 inline double shapeRaw (int type, double x)
 {
-    static const double kHalfPow[4] = { std::pow (0.5, 1.0 / 2.0), std::pow (0.5, 1.0 / 3.0), 0.25, 0.125 }; // phase offsets of the "pos Tri" shapes
     x = wrapPhase (x);
+    // "Tri^n" flips its second half; "pos Tri^n" is shaped as 0..1 and starts at its own offset
+    auto flip   = [&] (double v) { return x > kPi ? -v : v; };
+    auto posTri = [&] (int i) { x = std::fmod (x + kPi * kPosTriOffset[i] - kPi / 2, kTwoPi); return (shapeRaw (1, x) + 1) / 2.0; };
     double r = 0;
     switch (type)
     {
         case 0:  r = std::sin (x); break;
-        case 1:  x = wrapOnce (x + kPi / 2); r = (std::abs (x / kPi - 1) - .5) * -2; break;
+        case 1:  r = tri (wrapOnce (x + kPi / 2)); break;
         case 2:  r = x < kPi ? 1 : -1; break;
         case 3:  x = wrapOnce (x + kPi); r = x / kPi - 1; break;
         case 4:
@@ -138,37 +147,37 @@ inline double shapeRaw (int type, double x)
         case 6:  x = wrapOnce (x + kPi); r = pow11 (x / kPi - 1); break;
         case 7:  r = x < kPi ? 1 : -1; r *= pow11 ((-(x < kPi ? x : x - kPi) / kPi / 2 + .5) * 2); break;
         case 8:  { const double s = std::sin (x); r = s * s * sgn (s); break; }
-        case 9:  { const double s = std::sin (x); r = s * s * s; break; }
+        case 9:  r = cube (std::sin (x)); break;
         case 10: r = x < kPi / 10 ? 1 : -1; break;
         case 11: { const double s = std::sin (x), c = std::cos (x), s2 = 2 * s * c, c2 = 1 - 2 * s * s; r = (s + s2 + 2 * s2 * c2) * .445; break; }
-        case 12: r = (sgn (std::sin (x)) + sgn (std::sin (x * 2)) + sgn (std::sin (x * 4))) * (1.0 / 3); break;
+        case 12: r = octaves ([x] (int k) { return sgn (std::sin (x * k)); }); break;
         case 13:
             x = wrapOnce (x + kPi);
             r = (((std::floor (x / kPi / 2) - x / kPi / 2) + .5)
                + ((std::floor (x / kPi) - x / kPi) + .5)
                + ((std::floor (2 * x / kPi) - 2 * x / kPi) + .5)) * (2.0 / 3);
             break;
-        case 14: r = (shapeRaw (10, x) + shapeRaw (10, x * 2) + shapeRaw (10, x * 4)) * (1.0 / 3); break;
+        case 14: r = octaves ([x] (int k) { return shapeRaw (10, x * k); }); break;
         case 15: { double s = std::sin (x); r = sanitize (std::sqrt (std::abs (s)) * (s / std::abs (s))); break; }
         case 16: { double s = std::sin (x); r = sanitize (std::cbrt (std::abs (s)) * (s / std::abs (s))); break; }
-        case 17: r = std::sin (std::floor (x * 8 / kPi) * kPi / 8.0); break;
-        case 18: x = wrapOnce (x + kPi); r = (std::floor (x * 8 / kPi) * kPi / 8.0) / kPi - 1; break;
-        case 19: r = (shapeRaw (1, x) + shapeRaw (1, x * 2) + shapeRaw (1, x * 4)) * (1.0 / 3); break;
+        case 17: r = std::sin (stepped (x, 8)); break;
+        case 18: x = wrapOnce (x + kPi); r = stepped (x, 8) / kPi - 1; break;
+        case 19: r = octaves ([x] (int k) { return shapeRaw (1, x * k); }); break;
         case 20: r = pow13 (std::sin (x / 2)); break;
-        case 21: r = pow13 (std::sin ((std::floor (x * 8 / kPi) * kPi / 8.0) / 2)); break;
-        case 22: r = std::sin (std::floor (x * 4 / kPi) * kPi / 4.0); break;
-        case 23: r = std::sin (std::floor (x * 3 / kPi) * kPi / 3.0); break;
-        case 24: x = wrapOnce (x + kPi / 2); r = (std::abs ((std::floor (x * 8 / kPi) * kPi / 8.0) / kPi - 1) - .5) * -2; break;
-        case 25: x = wrapOnce (x + kPi / 2); r = (std::abs ((std::floor (x * 4 / kPi) * kPi / 4.0) / kPi - 1) - .5) * -2; break;
-        case 26: x = wrapOnce (x + kPi / 2); r = (std::abs ((std::floor (x * 3 / kPi) * kPi / 3.0) / kPi - 1) - .5) * -2; break;
-        case 27: r = sq (shapeRaw (1, x));                            if (x > kPi) r = -r; break;
-        case 28: { const double a = std::abs (shapeRaw (1, x)); r = a * a * a; }      if (x > kPi) r = -r; break;
-        case 29: r = std::sqrt (std::abs (shapeRaw (1, x)));          if (x > kPi) r = -r; break;
-        case 30: r = std::cbrt (std::abs (shapeRaw (1, x)));        if (x > kPi) r = -r; break;
-        case 31: x = std::fmod (x + kPi * kHalfPow[0] - kPi / 2, kTwoPi); r = (sq ((shapeRaw (1, x) + 1) / 2.0) - 0.5) * 2; break;
-        case 32: { x = std::fmod (x + kPi * kHalfPow[1] - kPi / 2, kTwoPi); const double a = (shapeRaw (1, x) + 1) / 2.0; r = (a * a * a - 0.5) * 2; break; }
-        case 33: x = std::fmod (x + kPi * kHalfPow[2] - kPi / 2, kTwoPi); r = (std::sqrt ((shapeRaw (1, x) + 1) / 2.0) - 0.5) * 2; break;
-        case 34: x = std::fmod (x + kPi * kHalfPow[3] - kPi / 2, kTwoPi); r = (std::cbrt ((shapeRaw (1, x) + 1) / 2.0) - 0.5) * 2; break;
+        case 21: r = pow13 (std::sin (stepped (x, 8) / 2)); break;
+        case 22: r = std::sin (stepped (x, 4)); break;
+        case 23: r = std::sin (stepped (x, 3)); break;
+        case 24: r = tri (stepped (wrapOnce (x + kPi / 2), 8)); break;
+        case 25: r = tri (stepped (wrapOnce (x + kPi / 2), 4)); break;
+        case 26: r = tri (stepped (wrapOnce (x + kPi / 2), 3)); break;
+        case 27: r = flip (sq (shapeRaw (1, x))); break;
+        case 28: r = flip (cube (std::abs (shapeRaw (1, x)))); break;
+        case 29: r = flip (std::sqrt (std::abs (shapeRaw (1, x)))); break;
+        case 30: r = flip (std::cbrt (std::abs (shapeRaw (1, x)))); break;
+        case 31: r = (sq (posTri (0)) - 0.5) * 2; break;
+        case 32: { const double a = posTri (1); r = (a * a * a - 0.5) * 2; break; } // written out: calling cube() rounds the last bit differently on Apple chips
+        case 33: r = (std::sqrt (posTri (2)) - 0.5) * 2; break;
+        case 34: r = (std::cbrt (posTri (3)) - 0.5) * 2; break;
         case 35:
         {
             double a = x / kPi - 1, b = -sgn (a);
@@ -183,13 +192,20 @@ inline double shapeRaw (int type, double x)
     return r;
 }
 
-inline double oscValue (int shape, int power, double x, bool invert)
+inline double powerDivisor (int power)
 {
-    static const double div[kNumPowers] = { 1.0, 10.0, 100.0, 1000.0, 10000.0 };
-    double r = shapeRaw (shape, x) / div[(power >= 0 && power < kNumPowers) ? power : 0];
-    if (! std::isfinite (r)) r = 0;
+    static constexpr double div[kNumPowers] = { 1.0, 10.0, 100.0, 1000.0, 10000.0 };
+    return div[(power >= 0 && power < kNumPowers) ? power : 0];
+}
+
+// one sample: shape / divisor, inf/NaN silenced, optionally inverted
+inline double oscSample (int shape, double x, double div, bool invert)
+{
+    const double r = shapeRaw (shape, x) / div;
+    if (! std::isfinite (r)) return invert ? -0.0 : 0.0;
     return invert ? -r : r;
 }
+inline double oscValue (int shape, int power, double x, bool invert) { return oscSample (shape, x, powerDivisor (power), invert); }
 
 // One loop per shape, with the shape fixed at compile time so the switch is resolved outside the loop.
 // fill (v, xs, h, prev, fmIn): v[s] = oscValue (shape, power, xs[s] * h + prev[s] * fmIn * kFmIndex, invert)
@@ -200,12 +216,7 @@ template <int Shape>
 inline void fillShape (double* v, const double* xs, int len, double h, const double* prev, double in, double div, bool invert)
 {
     for (int s = 0; s < len; ++s)
-    {
-        const double x = prev != nullptr ? xs[s] * h + prev[s] * in * kFmIndex : xs[s] * h;
-        double r = shapeRaw (Shape, x) / div;
-        if (! std::isfinite (r)) r = 0;
-        v[s] = invert ? -r : r;
-    }
+        v[s] = oscSample (Shape, prev != nullptr ? xs[s] * h + prev[s] * in * kFmIndex : xs[s] * h, div, invert);
 }
 
 using FillFn = void (*) (double*, const double*, int, double, const double*, double, double, bool);
@@ -216,11 +227,8 @@ constexpr std::array<FillFn, sizeof... (S)> makeFillTable (std::integer_sequence
 inline void fillOsc (const Osc& o, double* v, const double* xs, int len, const double* prev, double in)
 {
     static constexpr auto table = makeFillTable (std::make_integer_sequence<int, kNumShapes>{});
-    static const double div[kNumPowers] = { 1.0, 10.0, 100.0, 1000.0, 10000.0 };
-    const double d = div[o.power < kNumPowers ? o.power : 0];
-    const double h = o.harmonic + 1;
-    if (o.shape < kNumShapes) table[o.shape] (v, xs, len, h, prev, in, d, o.phaseInvert);
-    else for (int s = 0; s < len; ++s) v[s] = 0.0; // out-of-range shape renders silence
+    if (o.shape < kNumShapes) table[o.shape] (v, xs, len, o.harmonic + 1, prev, in, powerDivisor (o.power), o.phaseInvert);
+    else std::fill_n (v, len, 0.0); // out-of-range shape renders silence
 }
 } // namespace detail
 
@@ -229,19 +237,10 @@ inline double curveProgress (int curve, double p)
 {
     auto superellipse = [] (double prog, double v)
     { return std::pow (std::abs (1 - std::pow (std::abs (prog - 1), v)), 1.0 / v); };
-    switch (curve)
-    {
-        case 1: return superellipse (p, 1.0 / 1.5);
-        case 2: return superellipse (p, 1.0 / 2.0);
-        case 3: return superellipse (p, 1.0 / 2.5);
-        case 4: return superellipse (p, 1.0 / 3.0);
-        case 5: return superellipse (p, 1.5);
-        case 6: return superellipse (p, 2.0);
-        case 7: return superellipse (p, 2.5);
-        case 8: return superellipse (p, 3.0);
-        case 9: return std::pow (std::sin (p * kPi), 13.0);
-        default: return p;
-    }
+    // "Fast End" 1-4, then "Fast Start" 1-4
+    static constexpr double exponent[] = { 1.0 / 1.5, 1.0 / 2.0, 1.0 / 2.5, 1.0 / 3.0, 1.5, 2.0, 2.5, 3.0 };
+    if (curve >= 1 && curve <= 8) return superellipse (p, exponent[curve - 1]);
+    return curve == 9 ? std::pow (std::sin (p * kPi), 13.0) : p; // 9 = Blip, 0 = Linear
 }
 
 inline double feedAt (int start, int end, int curve, int frame, int numFrames = kNumFrames)
@@ -354,13 +353,8 @@ struct FrameRenderer
             if (valid[i] && inFm[i] == in && (! upstream || inVersion[i] == version[i - 1])) continue; // unchanged
 
             double* v = vals.data() + i * (size_t) len;
-            if (upstream)
-            {
-                fillOsc (*oscs[i], v, xs, len, vals.data() + (i - 1) * (size_t) len, in);
-                inVersion[i] = version[i - 1];
-            }
-            else
-                fillOsc (*oscs[i], v, xs, len, nullptr, 0.0);
+            fillOsc (*oscs[i], v, xs, len, upstream ? v - len : nullptr, in); // the oscillator above sits right before this one
+            if (upstream) inVersion[i] = version[i - 1];
             if (len > kFrameSize)
                 decimator.process (v, len, lo.data() + i * kFrameSize, kFrameSize);
             changed = true;
@@ -382,7 +376,7 @@ struct FrameRenderer
         {
             if (gF[i] == 0.0) continue;
             const double w = gF[i] / total;
-            const double* v = len > kFrameSize ? lo.data() + i * kFrameSize : vals.data() + i * kFrameSize;
+            const double* v = (len > kFrameSize ? lo : vals).data() + i * kFrameSize;
             for (int s = 0; s < kFrameSize; ++s) mix[s] += v[s] * w;
         }
         for (int s = 0; s < kFrameSize; ++s) frame[s] = (float) mix[s];
@@ -433,9 +427,7 @@ inline bool renderTable (const Recipe& r, float* out, int numFrames = kNumFrames
 // The recipe a new session / INIT opens with: one plain sine (the original app started on "Curve Saw")
 inline Recipe defaultRecipe()
 {
-    Osc o;
-    o.shape = 0; // Sine
-    o.power = 0; // full level (no /10 ... /10k)
+    Osc o; // shape 0 = Sine, power 0 = full level
     o.outStart = o.outEnd = 128;
     return { o };
 }

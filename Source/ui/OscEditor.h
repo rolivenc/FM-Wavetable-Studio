@@ -34,14 +34,11 @@ public:
         const int c = getCurve();
         auto a = r.reduced (6, 4).withTrimmedRight (74);
         auto [s, e] = getStartEnd ? getStartEnd() : std::pair<int, int> { 0, 255 };
-        juce::Path p;
-        for (int i = 0; i <= 48; ++i)
+        const auto p = theme::polyline (48, [&, s = s, e = e] (int i)
         {
             const double x = i / 48.0;
-            const float y = (float) feedAt (s, e, c, (int) std::lround (x * 255));
-            const float px = a.getX() + (float) x * a.getWidth(), py = a.getBottom() - y * a.getHeight();
-            if (i == 0) p.startNewSubPath (px, py); else p.lineTo (px, py);
-        }
+            return juce::Point<float> (a.getX() + (float) x * a.getWidth(), a.getBottom() - (float) feedAt (s, e, c, (int) std::lround (x * 255)) * a.getHeight());
+        });
         g.setColour (colour); g.strokePath (p, juce::PathStrokeType (1.5f));
         g.setColour (theme::text.withAlpha (0.75f)); g.setFont (theme::thin (13.0f));
         g.drawText (curveName (c), r.reduced (6, 0), juce::Justification::centredRight);
@@ -77,9 +74,10 @@ private:
     {
         juce::PopupMenu m;
         const int cur = getCurve ? getCurve() : 0;
-        for (int i = 8; i >= 0; --i) m.addItem (curveName (order[i]), true, cur == order[i], [this, c = order[i]] { if (beginGesture) beginGesture(); setCurve (c); });
+        auto item = [&] (int c) { m.addItem (curveName (c), true, cur == c, [this, c] { if (beginGesture) beginGesture(); setCurve (c); }); };
+        for (int i = 8; i >= 0; --i) item (order[i]);
         m.addSeparator();
-        m.addItem ("Blip", true, cur == 9, [this] { if (beginGesture) beginGesture(); setCurve (9); });
+        item (9); // Blip
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this));
     }
     bool hover = false, dragging = false; int startSlot = 4;
@@ -114,7 +112,6 @@ public:
             auto* b = powerButtons.add (new juce::TextButton (powerName (p)));
             b->setConnectedEdges ((p > 0 ? juce::Button::ConnectedOnLeft : 0) | (p < kNumPowers - 1 ? juce::Button::ConnectedOnRight : 0));
             b->setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff3d5a2a));
-            b->getProperties().set ("lit", (int) theme::green.getARGB());
             b->onClick = [this, p] { set (ids::power, p, "Level"); };
             b->setTooltip ("Level / " + juce::String (std::pow (10, p), 0));
             addAndMakeVisible (b);
@@ -125,7 +122,7 @@ public:
         harmonic.setSliderStyle (juce::Slider::LinearBar);
         harmonic.setRange (1, 256, 1);
         harmonic.setSkewFactorFromMidPoint (12.0);
-        harmonic.setColour (juce::Slider::trackColourId, juce::Colour (0xff2f4a57));
+        harmonic.setColour (juce::Slider::trackColourId, theme::selection);
         harmonic.textFromValueFunction = [] (double v) { return "HARM  x" + juce::String ((int) v); };
         harmonic.valueFromTextFunction = [] (const juce::String& t) { return (double) juce::jlimit (1, 256, t.retainCharacters ("0123456789").getIntValue()); };
         harmonic.setMouseDragSensitivity (500);
@@ -214,7 +211,7 @@ public:
 private:
     struct Feed
     {
-        juce::String title, tip; juce::Colour colour;
+        juce::String title; juce::Colour colour;
         juce::Identifier startId, endId, curveId, linkId;
         TypeKnob start, end; juce::TextButton link { "LINK" }; CurveDrag curve;
         juce::Rectangle<int> area;
@@ -253,7 +250,6 @@ private:
 
         f.link.setClickingTogglesState (true);
         f.link.setColour (juce::TextButton::buttonOnColourId, c.withAlpha (0.35f));
-        f.link.getProperties().set ("lit", (int) c.getARGB());
         f.link.setTooltip ("Lock START and END together");
         f.link.onClick = [this, &f]
         {
@@ -303,7 +299,7 @@ private:
         if (refreshing) return;
         auto n = node(); if (! n.isValid()) return;
         undo.beginNewTransaction (txName);
-        n.setProperty (id, v, &undo);
+        setNoTx (id, v);
     }
     void setNoTx (const juce::Identifier& id, const juce::var& v)
     {

@@ -1,9 +1,12 @@
 cmake_minimum_required (VERSION 3.22)
+# must come before project(), or CMake ignores it and the plugin only runs on the macOS version it was built on
+if (NOT CMAKE_OSX_DEPLOYMENT_TARGET OR CMAKE_OSX_DEPLOYMENT_TARGET VERSION_LESS 12.0) # 12.0 = the oldest current Xcode can build for
+    set (CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Oldest macOS the plugin runs on" FORCE)
+endif()
 project (FMWavetableStudio VERSION 1.0.0)
 
 set (CMAKE_CXX_STANDARD 17)
 set (CMAKE_CXX_STANDARD_REQUIRED ON)
-set (CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "")
 
 # JUCE: use a local checkout if present (JUCE_DIR or ./JUCE), otherwise fetch it
 if (DEFINED JUCE_DIR)
@@ -57,6 +60,14 @@ target_link_libraries (FMWavetableStudio
     PRIVATE FMWSAssets juce::juce_audio_utils juce::juce_dsp
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 
+# Release builds from Xcode: drop debug symbols and unused code, so the plugin is a smaller download
+foreach (t FMWavetableStudio_VST3 FMWavetableStudio_Standalone)
+    set_target_properties (${t} PROPERTIES
+        XCODE_ATTRIBUTE_DEAD_CODE_STRIPPING YES
+        XCODE_ATTRIBUTE_STRIP_STYLE "non-global"
+        XCODE_ATTRIBUTE_DEPLOYMENT_POSTPROCESSING[variant=Release] YES)
+endforeach()
+
 # ---- DSP tests (no GUI) ----
 option (FMWS_BUILD_TESTS "Build the engine tests" ON)
 if (FMWS_BUILD_TESTS)
@@ -73,6 +84,6 @@ if (FMWS_BUILD_SNAPSHOT)
     juce_add_gui_app (FMWSSnapshot PRODUCT_NAME "FMWSSnapshot")
     target_sources (FMWSSnapshot PRIVATE tools/Snapshot.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp)
     target_include_directories (FMWSSnapshot PRIVATE Source)
-    target_compile_definitions (FMWSSnapshot PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Name="FM Wavetable Studio" JucePlugin_VersionString="1.0.0" JUCE_MODAL_LOOPS_PERMITTED=1)
+    target_compile_definitions (FMWSSnapshot PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Name="FM Wavetable Studio" JucePlugin_VersionString="${PROJECT_VERSION}" FMWS_DEV_HOOKS=1 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries (FMWSSnapshot PRIVATE FMWSAssets juce::juce_audio_utils juce::juce_dsp PUBLIC juce::juce_recommended_config_flags)
 endif()

@@ -14,7 +14,7 @@ setopt pipefail 2>/dev/null
   cmake --build build-xcode --config Release --target FMWavetableStudio_VST3 FMWavetableStudio_Standalone FMWSTests -- -quiet || { echo "BUILD FAILED (compile)"; exit 1; }
 
   echo "=== Engine tests ==="
-  "build-xcode/FMWSTests_artefacts/Release/FMWSTests" || echo "TESTS FAILED"
+  "build-xcode/FMWSTests_artefacts/Release/FMWSTests" || { echo "BUILD FAILED (tests) - nothing installed or committed"; exit 1; }
 
   echo "=== Install VST3 ==="
   SRC="build-xcode/FMWavetableStudio_artefacts/Release/VST3/FM Wavetable Studio.vst3"

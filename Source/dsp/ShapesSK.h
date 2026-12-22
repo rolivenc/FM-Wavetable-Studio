@@ -98,7 +98,12 @@ inline const Table& table (int s)
     }
 }
 
-inline double wrap (double x) { x = std::fmod (x, twoPi); return x < 0 ? x + twoPi : x; }
+inline double wrap (double x)
+{
+    if (x >= 0 && x < twoPi) return x; // almost every call: no fmod needed
+    x = std::fmod (x, twoPi);
+    return x < 0 ? x + twoPi : x;
+}
 
 inline double value (int s, double x)
 {
@@ -118,8 +123,8 @@ inline double value (int s, double x)
         case SoftSquare: return std::tanh (4.0 * std::sin (x)) / std::tanh (4.0);
         case FoldSoft:   return std::sin (2.2 * std::sin (x));
         case FoldHard:   return std::sin (5.5 * std::sin (x));
-        case SyncSaw15:  { const double p = std::fmod (t * 1.5, 1.0); return 1.0 - 2.0 * p; }
-        case SyncSaw25:  { const double p = std::fmod (t * 2.5, 1.0); return 1.0 - 2.0 * p; }
+        case SyncSaw15:  return 1.0 - 2.0 * std::fmod (t * 1.5, 1.0);
+        case SyncSaw25:  return 1.0 - 2.0 * std::fmod (t * 2.5, 1.0);
         case SyncSine15: return std::sin (1.5 * x);
         case SharkFin:
         {

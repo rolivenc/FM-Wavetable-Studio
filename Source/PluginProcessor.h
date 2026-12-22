@@ -63,6 +63,7 @@ public:
 
     bool saveRecipeFile (const juce::File&);
     bool loadRecipeFile (const juce::File&);
+    void recipeFileRenamed (const juce::File& from, const juce::File& to); // follows a rename without reloading (unsaved edits stay)
     juce::File currentRecipeFile() const { return juce::File (apvts.state.getProperty ("recipeFile").toString()); }
     std::atomic<int> libraryVersion { 0 }; // bumps when a recipe is saved, so the browser rescans
     juce::File exportWavetable (juce::File target = {}); // empty target -> auto-named file in the Wavetables folder
@@ -85,12 +86,13 @@ private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     void requestRender();
     fmws::TableRenderer::BankPtr exportBank(); // the current recipe at full quality, rendering it now if needed
+    // recipe properties that don't touch the sound never re-render the table
+    static bool affectsTable (const juce::Identifier& id) { return id != fmws::ids::name && id != fmws::ids::linkFm && id != fmws::ids::linkOut; }
     void treeChanged (juce::ValueTree& t) { if (t == listenedMods || t.getParent() == listenedMods) syncMods(); else requestRender(); }
-    void valueTreePropertyChanged (juce::ValueTree& t, const juce::Identifier&) override { treeChanged (t); }
+    void valueTreePropertyChanged (juce::ValueTree& t, const juce::Identifier& id) override { if (affectsTable (id)) treeChanged (t); }
     void valueTreeChildAdded (juce::ValueTree& p, juce::ValueTree&) override { treeChanged (p); }
     void valueTreeChildRemoved (juce::ValueTree& p, juce::ValueTree&, int) override { treeChanged (p); }
     void valueTreeChildOrderChanged (juce::ValueTree& p, int, int) override { treeChanged (p); }
-    void valueTreeRedirected (juce::ValueTree&) override { requestRender(); syncMods(); }
     void syncMods();
     juce::ValueTree listenedMods;
     struct AtomicSlot { std::atomic<int> source { -1 }, target { -1 }; std::atomic<float> amount { 0.0f }; std::atomic<bool> bipolar { false }; };
@@ -106,15 +108,18 @@ private:
     juce::SpinLock bankLock;
     fmws::TableRenderer::BankPtr publishedBank, audioBank;
 
-    std::atomic<float>* pPosition = nullptr, *pAttack = nullptr, *pDecay = nullptr, *pSustain = nullptr,
-                      *pRelease = nullptr, *pLevel = nullptr,
-                      *pE2A = nullptr, *pE2D = nullptr, *pE2S = nullptr, *pE2R = nullptr, *pLfoRate = nullptr, *pLfoSync = nullptr,
-                      *pLfoDiv = nullptr, *pLfoShape = nullptr, *pLfoRetrig = nullptr, *pTranspose = nullptr;
-public:
+    bool loadingRecipe = false; // several tree edits, one render at the end
+
+    std::atomic<float>* raw (const char* id) const { return apvts.getRawParameterValue (id); }
+    std::atomic<float> *const pPosition = raw ("position"), *const pLevel = raw ("level"), *const pTranspose = raw ("transpose"),
+                       *const pAttack = raw ("attack"), *const pDecay = raw ("decay"), *const pSustain = raw ("sustain"), *const pRelease = raw ("release"),
+                       *const pE2A = raw ("env2a"), *const pE2D = raw ("env2d"), *const pE2S = raw ("env2s"), *const pE2R = raw ("env2r"),
+                       *const pLfoRate = raw ("lforate"), *const pLfoSync = raw ("lfosync"), *const pLfoDiv = raw ("lfodiv"),
+                       *const pLfoShape = raw ("lfoshape"), *const pLfoRetrig = raw ("lforetrig");
+
     static constexpr int kNumDivs = 9;
     static const char* divName (int i);
     static double divBeats (int i);
-private:
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FmwsProcessor)
 };

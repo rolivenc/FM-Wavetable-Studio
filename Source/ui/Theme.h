@@ -27,49 +27,64 @@ inline const juce::Colour wave        { 0xffb4dcff }; // wavetable line
 inline const juce::Colour waveBlue    { 0xff4d93d6 };
 inline const juce::Colour out         { 0xff5fb2ff }; // output feed
 inline const juce::Colour fm          = green;
+inline const juce::Colour teal        { 0xff3fd6c8 };
+inline const juce::Colour amber       { 0xffffc94d };
+inline const juce::Colour selection   { 0xff2f4a57 }; // selected rows, highlighted menu items
 
 inline juce::Colour modColour (int src)
 {
     switch (src)
     {
-        case 0:  return juce::Colour (0xff3fd6c8); // ENV 2 - teal
+        case 0:  return teal;                      // ENV 2 - teal
         case 1:  return juce::Colour (0xffb48cff); // LFO - violet
-        case 2:  return juce::Colour (0xffffc94d); // MOD WHEEL - amber
+        case 2:  return amber;                     // MOD WHEEL - amber
         default: return juce::Colour (0xffff7fae); // VELOCITY - pink
     }
 }
 
 struct Fonts
 {
-    juce::Typeface::Ptr bold, regular, value, thin, medium;
-    static Fonts& get()
-    {
-        static Fonts f;
-        return f;
-    }
-private:
-    Fonts()
-    {
-        bold    = juce::Typeface::createSystemTypefaceFor (BinaryData::BarlowSemiCondensedBold_ttf, BinaryData::BarlowSemiCondensedBold_ttfSize);
-        regular = juce::Typeface::createSystemTypefaceFor (BinaryData::BarlowSemiCondensed_ttf, BinaryData::BarlowSemiCondensed_ttfSize);
-        value   = juce::Typeface::createSystemTypefaceFor (BinaryData::NunitoRegular_ttf, BinaryData::NunitoRegular_ttfSize);
-        thin    = juce::Typeface::createSystemTypefaceFor (BinaryData::BarlowSemiCondensedLight_ttf, BinaryData::BarlowSemiCondensedLight_ttfSize);
-        medium  = juce::Typeface::createSystemTypefaceFor (BinaryData::BarlowSemiCondensedMedium_ttf, BinaryData::BarlowSemiCondensedMedium_ttfSize);
-    }
+    static juce::Typeface::Ptr load (const char* data, int size) { return juce::Typeface::createSystemTypefaceFor (data, (size_t) size); }
+    #define FMWS_FONT(n) load (BinaryData::n##_ttf, BinaryData::n##_ttfSize)
+    juce::Typeface::Ptr bold    = FMWS_FONT (BarlowSemiCondensedBold),  regular = FMWS_FONT (BarlowSemiCondensed),
+                        thin    = FMWS_FONT (BarlowSemiCondensedLight), medium  = FMWS_FONT (BarlowSemiCondensedMedium),
+                        value   = FMWS_FONT (NunitoRegular);
+    #undef FMWS_FONT
+    static Fonts& get() { static Fonts f; return f; }
 };
 
-inline juce::Font label (float size)   { return juce::Font (juce::FontOptions (Fonts::get().bold).withHeight (size)); }
-inline juce::Font regular (float size) { return juce::Font (juce::FontOptions (Fonts::get().regular).withHeight (size)); }
-inline juce::Font value (float size)   { return juce::Font (juce::FontOptions (Fonts::get().value).withHeight (size)); }
-// secondary text: hints, readouts, small captions
-inline juce::Font thin (float size)    { return juce::Font (juce::FontOptions (Fonts::get().thin).withHeight (size)); }
-inline juce::Font medium (float size)  { return juce::Font (juce::FontOptions (Fonts::get().medium).withHeight (size)); }
-inline const juce::Colour teal { 0xff3fd6c8 };
+inline juce::Font font (const juce::Typeface::Ptr& t, float size) { return juce::Font (juce::FontOptions (t).withHeight (size)); }
+inline juce::Font label (float size)   { return font (Fonts::get().bold, size); }
+inline juce::Font regular (float size) { return font (Fonts::get().regular, size); }
+inline juce::Font value (float size)   { return font (Fonts::get().value, size); }
+inline juce::Font thin (float size)    { return font (Fonts::get().thin, size); } // secondary text: hints, readouts, small captions
+inline juce::Font medium (float size)  { return font (Fonts::get().medium, size); }
 
 inline void panelBox (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c = panel, float radius = 4.0f)
 {
     g.setColour (c); g.fillRoundedRectangle (r, radius);
     g.setColour (panelEdge); g.drawRoundedRectangle (r.reduced (0.5f), radius, 1.0f);
+}
+
+// a line through at (0), at (1) ... at (steps)
+template <typename PointFn>
+juce::Path polyline (int steps, PointFn at)
+{
+    juce::Path p;
+    p.preallocateSpace (3 * (steps + 1));
+    p.startNewSubPath (at (0));
+    for (int i = 1; i <= steps; ++i) p.lineTo (at (i));
+    return p;
+}
+
+inline void dot (juce::Graphics& g, juce::Point<float> centre, float size = 5.0f) { g.fillEllipse (juce::Rectangle<float> (size, size).withCentre (centre)); }
+
+inline void styleEditor (juce::TextEditor& e)
+{
+    e.setColour (juce::TextEditor::backgroundColourId, inset);
+    e.setColour (juce::TextEditor::textColourId, text);
+    e.setColour (juce::TextEditor::outlineColourId, panelEdge);
+    e.setColour (juce::TextEditor::focusedOutlineColourId, waveBlue);
 }
 
 // green Serum-style header with lines either side:  ——— TITLE ———

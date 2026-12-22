@@ -4,7 +4,6 @@
 
 #include <juce_audio_basics/juce_audio_basics.h>
 #include "WavetableBank.h"
-#include <juce_dsp/juce_dsp.h>
 
 namespace fmws
 {
@@ -107,7 +106,7 @@ public:
             if (v.active && v.note == note && ! v.releasing) release (v);
     }
 
-    void allNotesOff() { for (auto& v : voices) v.active = false; displayPosition = -1.0f; displayEnvTime = -1.0f; }
+    void allNotesOff() { for (auto& v : voices) v.active = false; clearDisplay(); }
 
     void render (juce::AudioBuffer<float>& out, int start, int num)
     {
@@ -134,25 +133,24 @@ private:
         if (bank == nullptr || bank->levels.empty()) { advanceFreeLfo (num); return; }
         positionSmoothed.setTargetValue (params.position);
         wheelSmoothed.setTargetValue (params.modWheel);
-        const juce::ADSR::Parameters ap  { params.attack, params.decay, params.sustain, params.release };
-        const juce::ADSR::Parameters ap2 { params.env2Attack, params.env2Decay, params.env2Sustain, params.env2Release };
         const float nyq = (float) sr * 0.5f;
         const int lastFrame = bank->numFrames - 1;
 
         // per-target routing, gathered once per block.
         // Every source is first made unipolar 0..1 (LFO: -1..1 -> 0..1); a bipolar routing maps it to -1..1.
         float amtU[numModTargets][numModSources] {}, amtB[numModTargets][numModSources] {};
-        bool routed[numModTargets] {};
+        bool routed[numModTargets] {}, lfoUsed = false;
         for (auto& m : params.mods)
             if (m.source >= 0 && m.source < numModSources && m.target >= 0 && m.target < numModTargets)
             {
                 (m.bipolar ? amtB : amtU)[m.target][m.source] += m.amount;
                 routed[m.target] = true;
+                lfoUsed |= m.source == srcLfo;
             }
         // without pitch modulation the pitch factor is the same for the whole block
         const double fixedPitch = std::pow (2.0, params.transpose / 12.0);
 
-        for (auto& v : voices) if (v.active) { v.env.setParameters (ap); v.env2.setParameters (ap2); ++v.age; }
+        for (auto& v : voices) if (v.active) { setEnvelopes (v); ++v.age; }
 
         for (int i = 0; i < num; ++i)
         {
@@ -166,7 +164,7 @@ private:
                 if (! v.active) continue;
 
                 const float e2 = v.env2.getNextSample();
-                const float lfo = lfoValue (params.lfoShape, v.lfoPhase, v.sh);
+                const float lfo = lfoUsed ? lfoValue (params.lfoShape, v.lfoPhase, v.sh) : 0.0f;
                 const float src[numModSources] = { e2, 0.5f * (lfo + 1.0f), wheel, v.velocity }; // all 0..1
                 auto modFor = [&] (int t)
                 {
@@ -179,7 +177,7 @@ private:
                 double rate = params.lfoHz;
                 if (routed[dstLfoRate]) rate *= std::pow (2.0, (double) modFor (dstLfoRate) * 4.0);
                 v.lfoPhase += rate / sr;
-                if (v.lfoPhase >= 1.0) { v.lfoPhase -= 1.0; v.sh = rng.nextFloat() * 2.0f - 1.0f; }
+                if (v.lfoPhase >= 1.0) { v.lfoPhase -= std::floor (v.lfoPhase); v.sh = rng.nextFloat() * 2.0f - 1.0f; }
 
                 const float pos01 = juce::jlimit (0.0f, 1.0f, basePos + modFor (dstPosition));
                 const float pos = pos01 * (float) lastFrame;
@@ -207,7 +205,7 @@ private:
                 s += (sa + (sb - sa) * ff) * env * levelMod * (0.35f + 0.65f * v.velocity);
 
                 v.phase += f / sr;
-                if (v.phase >= 1.0) v.phase -= 1.0;
+                if (v.phase >= 1.0) v.phase -= std::floor (v.phase); // can pass 2 when pitch modulation goes above the sample rate
                 if (! v.env.isActive()) v.active = false;
 
                 if (&v == lastVoice && i == num - 1)
@@ -222,7 +220,7 @@ private:
             }
             L[i] += s * params.gain;
         }
-        if (lastVoice == nullptr || ! lastVoice->active) { displayPosition = -1.0f; displayLfo = (float) freePhase; displayEnvTime = -1.0f; displayRelTime = -1.0f; }
+        if (lastVoice == nullptr || ! lastVoice->active) { clearDisplay(); displayLfo = (float) freePhase; }
     }
 
     struct Voice
@@ -234,6 +232,14 @@ private:
         int note = -1; float velocity = 1; bool active = false, releasing = false; uint32_t age = 0;
     };
 
+    void clearDisplay() { displayPosition = -1.0f; displayEnvTime = -1.0f; displayRelTime = -1.0f; }
+
+    void setEnvelopes (Voice& v)
+    {
+        v.env.setParameters ({ params.attack, params.decay, params.sustain, params.release });
+        v.env2.setParameters ({ params.env2Attack, params.env2Decay, params.env2Sustain, params.env2Release });
+    }
+
     void advanceFreeLfo (int num) { freePhase = std::fmod (freePhase + params.lfoHz * num / sr, 1.0); }
 
     void release (Voice& v) { v.env.noteOff(); v.env2.noteOff(); v.releasing = true; }
@@ -243,8 +249,7 @@ private:
         v.phase = 0; v.active = true; v.releasing = false; v.age = 0; v.samplesOn = 0; v.samplesRel = 0;
         v.lfoPhase = params.lfoRetrig ? 0.0 : freePhase;
         v.sh = rng.nextFloat() * 2.0f - 1.0f;
-        v.env.setParameters ({ params.attack, params.decay, params.sustain, params.release });
-        v.env2.setParameters ({ params.env2Attack, params.env2Decay, params.env2Sustain, params.env2Release });
+        setEnvelopes (v);
         v.env.reset(); v.env.noteOn();
         v.env2.reset(); v.env2.noteOn();
     }

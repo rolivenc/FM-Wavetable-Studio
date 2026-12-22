@@ -6,44 +6,45 @@ using namespace fmws;
 juce::AudioProcessorValueTreeState::ParameterLayout FmwsProcessor::createLayout()
 {
     using namespace juce;
+    using Range = NormalisableRange<float>;
     AudioProcessorValueTreeState::ParameterLayout l;
-    auto secs = [] (float v, int) { return v < 1.0f ? String (v * 1000.0f, 0) + " ms" : String (v, 2) + " s"; };
-    auto timeRange = [] (float lo, float hi, float def)
-    { NormalisableRange<float> r (lo, hi); r.setSkewForCentre (def); return r; };
 
-    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "position", 1 }, "WT Position",
-        NormalisableRange<float> (0.0f, 1.0f), 0.0f,
-        AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (1 + (int) std::lround (v * 255.0f)) + " / 256"; })));
-    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "attack", 1 }, "Attack", timeRange (0.0f, 5.0f, 0.3f), 0.003f,
-        AudioParameterFloatAttributes().withStringFromValueFunction (secs)));
-    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "decay", 1 }, "Decay", timeRange (0.001f, 10.0f, 0.6f), 0.5f,
-        AudioParameterFloatAttributes().withStringFromValueFunction (secs)));
-    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "sustain", 1 }, "Sustain", NormalisableRange<float> (0.0f, 1.0f), 1.0f,
-        AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v * 100.0f, 0) + " %"; })));
-    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "release", 1 }, "Release", timeRange (0.001f, 10.0f, 0.6f), 0.001f, // starts at minimum (0%)
-        AudioParameterFloatAttributes().withStringFromValueFunction (secs)));
-    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "level", 1 }, "Level", NormalisableRange<float> (-48.0f, 6.0f), -9.0f,
-        AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v, 1) + " dB"; })));
-    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "env2a", 1 }, "Env2 Attack", timeRange (0.0f, 10.0f, 0.5f), 0.4f,
-        AudioParameterFloatAttributes().withStringFromValueFunction (secs)));
-    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "env2d", 1 }, "Env2 Decay", timeRange (0.001f, 10.0f, 0.8f), 1.5f,
-        AudioParameterFloatAttributes().withStringFromValueFunction (secs)));
-    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "env2s", 1 }, "Env2 Sustain", NormalisableRange<float> (0.0f, 1.0f), 0.0f,
-        AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v * 100.0f, 0) + " %"; })));
-    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "env2r", 1 }, "Env2 Release", timeRange (0.001f, 10.0f, 0.6f), 0.5f,
-        AudioParameterFloatAttributes().withStringFromValueFunction (secs)));
+    // toText / fromText must be inverses: the right-click panel shows a value as text and reads it back
+    auto add = [&l] (const char* id, const char* name, Range range, float def, std::function<String (float)> toText, std::function<float (const String&)> fromText)
     {
-        NormalisableRange<float> r (0.01f, 30.0f); r.setSkewForCentre (1.5f);
-        l.add (std::make_unique<AudioParameterFloat> (ParameterID { "lforate", 1 }, "LFO Rate", r, 1.0f,
-            AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v, v < 10 ? 2 : 1) + " Hz"; })));
-    }
+        l.add (std::make_unique<AudioParameterFloat> (ParameterID { id, 1 }, name, range, def, AudioParameterFloatAttributes()
+            .withStringFromValueFunction ([toText] (float v, int) { return toText (v); }).withValueFromStringFunction (std::move (fromText))));
+    };
+    auto skewed = [] (float lo, float hi, float centre) { Range r (lo, hi); r.setSkewForCentre (centre); return r; };
+    auto number = [] (const String& t) { return t.getFloatValue(); };
+    auto addTime = [&] (const char* id, const char* name, Range range, float def)
+    {
+        add (id, name, range, def, [] (float v) { return v < 1.0f ? String (v * 1000.0f, 0) + " ms" : String (v, 2) + " s"; },
+             [] (const String& t) { return t.getFloatValue() * (t.containsIgnoreCase ("ms") ? 0.001f : 1.0f); });
+    };
+    auto addPercent = [&] (const char* id, const char* name, float def)
+    {
+        add (id, name, { 0.0f, 1.0f }, def, [] (float v) { return String (v * 100.0f, 0) + " %"; }, [] (const String& t) { return t.getFloatValue() * 0.01f; });
+    };
+
+    add ("position", "WT Position", { 0.0f, 1.0f }, 0.0f, [] (float v) { return String (1 + (int) std::lround (v * 255.0f)) + " / 256"; },
+         [] (const String& t) { return (t.getFloatValue() - 1.0f) / 255.0f; }); // typed as a frame number, 1..256
+    addTime ("attack", "Attack", skewed (0.0f, 5.0f, 0.3f), 0.003f);
+    addTime ("decay", "Decay", skewed (0.001f, 10.0f, 0.6f), 0.5f);
+    addPercent ("sustain", "Sustain", 1.0f);
+    addTime ("release", "Release", skewed (0.001f, 10.0f, 0.6f), 0.001f); // starts at minimum (0%)
+    add ("level", "Level", { -48.0f, 6.0f }, -9.0f, [] (float v) { return String (v, 1) + " dB"; }, number);
+    addTime ("env2a", "Env2 Attack", skewed (0.0f, 10.0f, 0.5f), 0.4f);
+    addTime ("env2d", "Env2 Decay", skewed (0.001f, 10.0f, 0.8f), 1.5f);
+    addPercent ("env2s", "Env2 Sustain", 0.0f);
+    addTime ("env2r", "Env2 Release", skewed (0.001f, 10.0f, 0.6f), 0.5f);
+    add ("lforate", "LFO Rate", skewed (0.01f, 30.0f, 1.5f), 1.0f, [] (float v) { return String (v, v < 10 ? 2 : 1) + " Hz"; }, number);
     l.add (std::make_unique<AudioParameterBool> (ParameterID { "lfosync", 1 }, "LFO Sync", true));
-    {
-        StringArray divs; for (int i = 0; i < kNumDivs; ++i) divs.add (divName (i));
-        l.add (std::make_unique<AudioParameterChoice> (ParameterID { "lfodiv", 1 }, "LFO Division", divs, 5));
-        StringArray shapes; for (int i = 0; i < numLfoShapes; ++i) shapes.add (lfoShapeName (i));
-        l.add (std::make_unique<AudioParameterChoice> (ParameterID { "lfoshape", 1 }, "LFO Shape", shapes, 0));
-    }
+    StringArray divs, shapes;
+    for (int i = 0; i < kNumDivs; ++i) divs.add (divName (i));
+    for (int i = 0; i < numLfoShapes; ++i) shapes.add (lfoShapeName (i));
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "lfodiv", 1 }, "LFO Division", divs, 5));
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "lfoshape", 1 }, "LFO Shape", shapes, 0));
     l.add (std::make_unique<AudioParameterBool> (ParameterID { "lforetrig", 1 }, "LFO Retrig", true));
     l.add (std::make_unique<AudioParameterInt> (ParameterID { "transpose", 1 }, "Transpose", -24, 24, 0,
         AudioParameterIntAttributes().withStringFromValueFunction ([] (int v, int) { return (v > 0 ? "+" : "") + String (v) + " st"; })));
@@ -54,19 +55,6 @@ FmwsProcessor::FmwsProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "FMWS", createLayout())
 {
-    pPosition = apvts.getRawParameterValue ("position");
-    pAttack   = apvts.getRawParameterValue ("attack");
-    pDecay    = apvts.getRawParameterValue ("decay");
-    pSustain  = apvts.getRawParameterValue ("sustain");
-    pRelease  = apvts.getRawParameterValue ("release");
-    pLevel    = apvts.getRawParameterValue ("level");
-
-    pE2A = apvts.getRawParameterValue ("env2a"); pE2D = apvts.getRawParameterValue ("env2d");
-    pE2S = apvts.getRawParameterValue ("env2s"); pE2R = apvts.getRawParameterValue ("env2r");
-    pLfoRate = apvts.getRawParameterValue ("lforate"); pLfoSync = apvts.getRawParameterValue ("lfosync");
-    pLfoDiv = apvts.getRawParameterValue ("lfodiv"); pLfoShape = apvts.getRawParameterValue ("lfoshape");
-    pLfoRetrig = apvts.getRawParameterValue ("lforetrig"); pTranspose = apvts.getRawParameterValue ("transpose");
-
     renderer.onBankReady = [this] (TableRenderer::BankPtr b)
     {
         { const juce::SpinLock::ScopedLockType sl (bankLock); publishedBank = std::move (b); }
@@ -82,7 +70,7 @@ FmwsProcessor::~FmwsProcessor()
 {
     listenedRecipe.removeListener (this);
     listenedMods.removeListener (this);
-    renderer.onBankReady = nullptr;
+    renderer.stop(); // before any member goes away: its thread calls back into this object
 }
 
 void FmwsProcessor::attachRecipeListener()
@@ -97,7 +85,7 @@ void FmwsProcessor::attachRecipeListener()
     syncMods();
 }
 
-void FmwsProcessor::requestRender() { renderer.request (treeToRecipe (listenedRecipe), getAntiAlias()); }
+void FmwsProcessor::requestRender() { if (! loadingRecipe) renderer.request (treeToRecipe (listenedRecipe), getAntiAlias()); }
 
 const char* FmwsProcessor::antiAliasName (int os)
 {
@@ -194,8 +182,11 @@ void FmwsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
         if (m.isController() && m.getControllerNumber() == 1) modWheel = m.getControllerValue() / 127.0f;
     }
     p.modWheel = modWheel.load();
-    for (int i = 0; i < kMaxModSlots; ++i)
-        p.mods[(size_t) i] = { modSlots[(size_t) i].source.load(), modSlots[(size_t) i].target.load(), modSlots[(size_t) i].amount.load(), modSlots[(size_t) i].bipolar.load() };
+    for (size_t i = 0; i < p.mods.size(); ++i)
+    {
+        const auto& slot = modSlots[i];
+        p.mods[i] = { slot.source.load(), slot.target.load(), slot.amount.load(), slot.bipolar.load() };
+    }
     synth.setParams (p);
 
     int pos = 0;
@@ -229,11 +220,11 @@ void FmwsProcessor::syncMods()
     for (auto c : listenedMods)
     {
         if (i >= kMaxModSlots) break;
-        modSlots[(size_t) i].source = (int) c.getProperty ("src", -1);
-        modSlots[(size_t) i].target = (int) c.getProperty ("dst", -1);
-        modSlots[(size_t) i].amount = (float) c.getProperty ("amt", 0.0f);
-        modSlots[(size_t) i].bipolar = (bool) c.getProperty ("bi", false);
-        ++i;
+        auto& slot = modSlots[(size_t) i++];
+        slot.source = (int) c.getProperty ("src", -1);
+        slot.target = (int) c.getProperty ("dst", -1);
+        slot.amount = (float) c.getProperty ("amt", 0.0f);
+        slot.bipolar = (bool) c.getProperty ("bi", false);
     }
     for (; i < kMaxModSlots; ++i) modSlots[(size_t) i].source = -1;
 }
@@ -288,9 +279,12 @@ juce::Array<ModSlot> FmwsProcessor::modsForTarget (int t)
 void FmwsProcessor::loadRecipe (const Recipe& rec, const juce::String& name, bool undoable)
 {
     auto r = recipeTree();
-    auto* um = undoable ? &recipeUndo : nullptr;
     if (undoable) recipeUndo.beginNewTransaction ("Load recipe");
-    setRecipeTree (r, rec.empty() ? defaultRecipe() : rec, name, um);
+    {
+        const juce::ScopedValueSetter<bool> svs (loadingRecipe, true);
+        setRecipeTree (r, rec.empty() ? defaultRecipe() : rec, name, undoable ? &recipeUndo : nullptr);
+    }
+    requestRender();
 }
 
 bool FmwsProcessor::saveRecipeFile (const juce::File& f)
@@ -311,6 +305,14 @@ bool FmwsProcessor::loadRecipeFile (const juce::File& f)
     loadRecipe (rec, name.isNotEmpty() ? name : f.getFileNameWithoutExtension());
     apvts.state.setProperty ("recipeFile", f.getFullPathName(), nullptr);
     return true;
+}
+
+void FmwsProcessor::recipeFileRenamed (const juce::File& from, const juce::File& to)
+{
+    if (from != currentRecipeFile()) return;
+    recipeUndo.beginNewTransaction ("Rename");
+    recipeTree().setProperty (ids::name, to.getFileNameWithoutExtension(), &recipeUndo);
+    apvts.state.setProperty ("recipeFile", to.getFullPathName(), nullptr);
 }
 
 juce::File FmwsProcessor::userFolder()
@@ -354,7 +356,7 @@ void FmwsProcessor::setStateInformation (const void* data, int size)
         if (xml->hasTagName (apvts.state.getType()))
         {
             apvts.replaceState (juce::ValueTree::fromXml (*xml));
-            if (recipeTree().getNumChildren() == 0) { auto r = recipeTree(); setRecipeTree (r, defaultRecipe(), "Untitled", nullptr); }
+            if (auto r = recipeTree(); r.getNumChildren() == 0) setRecipeTree (r, defaultRecipe(), "Untitled", nullptr);
             recipeUndo.clearUndoHistory();
             attachRecipeListener();
         }

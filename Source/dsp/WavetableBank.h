@@ -2,6 +2,7 @@
 // Level k keeps harmonics 1 .. (1024 >> k). Level 0 is the full table (same data Serum receives).
 #pragma once
 
+#include <complex>
 #include <juce_dsp/juce_dsp.h>
 #include "FmEngine.h"
 
@@ -11,16 +12,17 @@ struct WavetableBank
 {
     static constexpr int kLevels = 11; // 1024, 512, ... 1 harmonics
 
+    static constexpr size_t kStride = kFrameSize + 1; // samples per frame, +1 guard sample for interpolation
+
     int numFrames = kNumFrames;
     std::vector<float> raw;                    // numFrames * kFrameSize, unfiltered (what gets exported)
-    std::vector<float> levels;                 // kLevels * numFrames * (kFrameSize + 1), +1 guard sample for interpolation
+    std::vector<float> levels;                 // kLevels * numFrames * kStride
     float peak = 0.0f;
-    uint64_t generation = 0;
     int oversample = 1;                        // anti-alias quality `raw` was rendered at (1 = original app)
 
     const float* level (int lvl, int frame) const noexcept
     {
-        return levels.data() + ((size_t) lvl * numFrames + (size_t) frame) * (kFrameSize + 1);
+        return levels.data() + (size_t) (lvl * numFrames + frame) * kStride;
     }
 
     // Builds the mip levels from `raw`. Returns false if aborted.
@@ -29,58 +31,58 @@ struct WavetableBank
     template <typename AbortFn>
     bool build (AbortFn shouldAbort)
     {
-        levels.resize ((size_t) kLevels * numFrames * (kFrameSize + 1));
+        levels.resize ((size_t) (kLevels * numFrames) * kStride);
         peak = 0.0f;
         for (auto v : raw) peak = std::max (peak, std::abs (v));
 
         return parallelFrames (numFrames, frameThreads (numFrames), shouldAbort, [&] (int from, int to, auto&& stop)
         {
             juce::dsp::FFT fft (11); // 2048, one per thread
-            std::vector<float> spec (2 * kFrameSize), work (2 * kFrameSize);
+            constexpr size_t N = kFrameSize;
+            std::vector<std::complex<float>> spec (N), work (N);
+            auto* specF = reinterpret_cast<float*> (spec.data());
+            auto* workF = reinterpret_cast<float*> (work.data());
+            auto loudest = [&] (int from1, int to1) // biggest bin in [from1, to1]
+            {
+                float m = 0.0f;
+                for (auto h = (size_t) from1; h <= (size_t) to1; ++h) m = std::max (m, std::abs (spec[h].real()) + std::abs (spec[h].imag()));
+                return m;
+            };
+
             for (int f = from; f < to && ! stop(); ++f)
             {
-                const float* src = raw.data() + (size_t) f * kFrameSize;
-                if (f > from && std::equal (src, src + kFrameSize, src - kFrameSize))
+                const float* src = raw.data() + (size_t) f * N;
+                if (f > from && std::equal (src, src + N, src - N))
                 {
-                    for (int lvl = 0; lvl < kLevels; ++lvl)
-                        std::copy_n (level (lvl, f - 1), kFrameSize + 1, levelPtr (lvl, f));
+                    for (int lvl = 0; lvl < kLevels; ++lvl) std::copy_n (level (lvl, f - 1), kStride, levelPtr (lvl, f));
                     continue;
                 }
 
-                std::fill (spec.begin(), spec.end(), 0.0f);
-                std::copy_n (src, kFrameSize, spec.begin());
-                fft.performRealOnlyForwardTransform (spec.data(), true); // interleaved re/im, bins 0..N/2
-
-                float maxBin = 0.0f;
-                for (int h = 1; h < kFrameSize / 2; ++h) maxBin = std::max (maxBin, std::abs (spec[(size_t) 2 * h]) + std::abs (spec[(size_t) 2 * h + 1]));
-                const float silent = maxBin * 1.0e-7f; // -140 dB: dropping these changes nothing audible
+                std::fill (spec.begin(), spec.end(), std::complex<float>());
+                std::copy_n (src, N, specF);
+                fft.performRealOnlyForwardTransform (specF, true); // bins 0..N/2
 
                 int prevMax = kFrameSize / 2 - 1;
+                const float silent = loudest (1, prevMax) * 1.0e-7f; // -140 dB: dropping these changes nothing audible
+
                 for (int lvl = 0; lvl < kLevels; ++lvl)
                 {
                     const int maxHarm = std::min (1024 >> lvl, kFrameSize / 2 - 1);
                     float* dst = levelPtr (lvl, f);
-                    if (lvl > 0)
-                    {
-                        float dropped = 0.0f;
-                        for (int h = maxHarm + 1; h <= prevMax; ++h) dropped = std::max (dropped, std::abs (spec[(size_t) 2 * h]) + std::abs (spec[(size_t) 2 * h + 1]));
-                        if (dropped <= silent) { std::copy_n (levelPtr (lvl - 1, f), kFrameSize + 1, dst); prevMax = maxHarm; continue; }
-                    }
+                    const bool same = lvl > 0 && loudest (maxHarm + 1, prevMax) <= silent;
                     prevMax = maxHarm;
+                    if (same) { std::copy_n (levelPtr (lvl - 1, f), kStride, dst); continue; }
 
                     // DC removed: wavetable playback should be DC free, Serum removes it too
-                    std::fill (work.begin(), work.end(), 0.0f);
-                    for (int h = 1; h <= maxHarm; ++h)
+                    std::fill (work.begin(), work.end(), std::complex<float>());
+                    for (size_t h = 1; h <= (size_t) maxHarm; ++h)
                     {
-                        work[(size_t) 2 * h]     = spec[(size_t) 2 * h];
-                        work[(size_t) 2 * h + 1] = spec[(size_t) 2 * h + 1];
-                        // mirror for the inverse of a real signal
-                        work[(size_t) 2 * (kFrameSize - h)]     =  spec[(size_t) 2 * h];
-                        work[(size_t) 2 * (kFrameSize - h) + 1] = -spec[(size_t) 2 * h + 1];
+                        work[h] = spec[h];
+                        work[N - h] = std::conj (spec[h]); // mirror for the inverse of a real signal
                     }
-                    fft.performRealOnlyInverseTransform (work.data());
-                    std::copy_n (work.data(), kFrameSize, dst);
-                    dst[kFrameSize] = dst[0];
+                    fft.performRealOnlyInverseTransform (workF);
+                    std::copy_n (workF, N, dst);
+                    dst[N] = dst[0];
                 }
             }
         });
