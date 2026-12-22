@@ -33,11 +33,11 @@ public:
         if (! getCurve) return;
         const int c = getCurve();
         auto a = r.reduced (6, 4).withTrimmedRight (74);
-        auto [s, e] = getStartEnd ? getStartEnd() : std::pair<int, int> { 0, 255 };
-        const auto p = theme::polyline (48, [&, s = s, e = e] (int i)
+        const auto ends = getStartEnd ? getStartEnd() : std::pair<int, int> { 0, 255 };
+        const auto p = theme::polyline (48, [&] (int i)
         {
             const double x = i / 48.0;
-            return juce::Point<float> (a.getX() + (float) x * a.getWidth(), a.getBottom() - (float) feedAt (s, e, c, (int) std::lround (x * 255)) * a.getHeight());
+            return juce::Point<float> (a.getX() + (float) x * a.getWidth(), a.getBottom() - (float) feedAt (ends.first, ends.second, c, (int) std::lround (x * 255)) * a.getHeight());
         });
         g.setColour (colour); g.strokePath (p, juce::PathStrokeType (1.5f));
         g.setColour (theme::text.withAlpha (0.75f)); g.setFont (theme::thin (13.0f));
