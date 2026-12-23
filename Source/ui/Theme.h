@@ -27,7 +27,7 @@ inline const juce::Colour wave        { 0xffb4dcff }; // wavetable line
 inline const juce::Colour waveBlue    { 0xff4d93d6 };
 inline const juce::Colour out         { 0xff5fb2ff }; // output feed
 inline const juce::Colour fm          = green;
-inline const juce::Colour teal        { 0xffb4dcff };
+inline const juce::Colour teal        { 0xff5fb2ff };
 inline const juce::Colour amber       { 0xffffc94d };
 inline const juce::Colour selection   { 0xff2f4a57 }; // selected rows, highlighted menu items
 
@@ -36,7 +36,7 @@ inline juce::Colour modColour (int src)
     switch (src)
     {
         case 0:  return teal;                      // ENV 2 - teal
-        case 1:  return juce::Colour (0xff3fd5c7); // LFO - violet
+        case 1:  return juce::Colour (0xff5fb2ff); // LFO - violet
         case 2:  return amber;                     // MOD WHEEL - amber
         default: return juce::Colour (0xffb4dcff); // VELOCITY - pink
     }
