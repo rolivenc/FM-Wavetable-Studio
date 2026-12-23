@@ -10,7 +10,7 @@ jobs:
         include:
           - os: windows-latest
             name: Windows
-          - os: macos-latest
+          - os: macos-15-intel # macos-latest (Apple Silicon) often has no free machine and gets cancelled; still builds a universal VST3
             name: macOS
     runs-on: ${{ matrix.os }}
     steps:
