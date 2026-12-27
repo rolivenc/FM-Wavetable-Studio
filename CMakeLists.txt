@@ -8,10 +8,8 @@ project (FMWavetableStudio VERSION 1.0.0)
 set (CMAKE_CXX_STANDARD 17)
 set (CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# JUCE: use a local checkout if present (JUCE_DIR or ./JUCE), otherwise fetch it
-if (DEFINED JUCE_DIR)
-    add_subdirectory (${JUCE_DIR} JUCE)
-elseif (EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/JUCE/CMakeLists.txt)
+# JUCE: use a local checkout if present in ./JUCE, otherwise fetch it
+if (EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/JUCE/CMakeLists.txt)
     add_subdirectory (JUCE)
 else()
     include (FetchContent)

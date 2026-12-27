@@ -7,14 +7,19 @@ setopt pipefail 2>/dev/null
 
 {
   echo "=== FM Wavetable Studio build $(date) ==="
-  JUCE_LOCAL="$HOME/Documents/VSTS Projects/PARTIKL/build-xcode/_deps/juce-src"
-  # the JUCE version this project needs, read from CMakeLists.txt so it's only set in one place
-  JUCE_WANT=$(sed -n 's/.*GIT_TAG \([0-9.]*\).*/\1/p' CMakeLists.txt)
-  JUCE_HAVE=$(sed -n 's/^project(JUCE VERSION \([0-9.]*\).*/\1/p' "$JUCE_LOCAL/CMakeLists.txt" 2>/dev/null)
-  if [ -n "$JUCE_WANT" ] && [ "$JUCE_HAVE" = "$JUCE_WANT" ]; then JUCE_ARG=(-DJUCE_DIR="$JUCE_LOCAL"); echo "Using JUCE $JUCE_HAVE from PARTIKL: $JUCE_LOCAL"
-  else JUCE_ARG=(-UJUCE_DIR); echo "Using JUCE $JUCE_WANT (downloaded if needed)"; fi # -U: forget a PARTIKL copy remembered from an earlier build
+  cmake -B build-xcode -G Xcode -DCMAKE_OSX_ARCHITECTURES=arm64 || { echo "BUILD FAILED (configure)"; exit 1; }
+  JUCE_SRC=$(sed -n 's/^JUCE_SOURCE_DIR:STATIC=//p' build-xcode/CMakeCache.txt)
+  echo "Using JUCE $(sed -n 's/^project(JUCE VERSION \([0-9.]*\).*/\1/p' "$JUCE_SRC/CMakeLists.txt"): $JUCE_SRC"
 
-  cmake -B build-xcode -G Xcode -DCMAKE_OSX_ARCHITECTURES=arm64 "${JUCE_ARG[@]}" || { echo "BUILD FAILED (configure)"; exit 1; }
+  # JUCE's VST3 helper keeps its own CMake cache, which fails the build if it came from a different JUCE folder.
+  # Only remove the cache: configure just wrote the other files.
+  HELPER_DIR="build-xcode/vst3_helpers/FMWavetableStudio"
+  HELPER_SRC=$(sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' "$HELPER_DIR/CMakeCache.txt" 2>/dev/null)
+  if [ -n "$HELPER_SRC" ] && [[ "$HELPER_SRC" != "$JUCE_SRC"/* ]]; then
+    echo "Clearing VST3 helper cache from another JUCE copy"
+    rm -rf "$HELPER_DIR/CMakeCache.txt" "$HELPER_DIR/CMakeFiles"
+  fi
+
   cmake --build build-xcode --config Release --target FMWavetableStudio_VST3 FMWavetableStudio_Standalone FMWSTests -- -quiet || { echo "BUILD FAILED (compile)"; exit 1; }
 
   echo "=== Engine tests ==="
