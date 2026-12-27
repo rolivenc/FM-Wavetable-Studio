@@ -51,8 +51,8 @@ rendered by the original C# code.
 ## Build (Mac)
 Double-click `build_mac.command`. It generates `build-xcode/FMWavetableStudio.xcodeproj`, builds the VST3,
 the standalone app and the tests, installs the VST3 to `~/Library/Audio/Plug-Ins/VST3`, and commits to the
-local git repo. Everything it prints also goes to `build-log.txt`. It uses PARTIKL's JUCE copy if found,
-otherwise it downloads JUCE 8.0.15. To work in Xcode, open `build-xcode/FMWavetableStudio.xcodeproj` and
+local git repo. Everything it prints also goes to `build-log.txt`. It uses PARTIKL's JUCE copy if that is
+the same version (9.0.7), otherwise it downloads JUCE 9.0.7. To work in Xcode, open `build-xcode/FMWavetableStudio.xcodeproj` and
 build the `FMWavetableStudio_VST3` scheme.
 
 ## Build (Windows)
@@ -62,7 +62,7 @@ build the `FMWavetableStudio_VST3` scheme.
    cmake -B build
    cmake --build build --config Release --target FMWavetableStudio_VST3
    ```
-   JUCE 8.0.15 downloads automatically. To use a local copy, put it in `./JUCE`.
+   JUCE 9.0.7 downloads automatically. To use a local copy (same version), put it in `./JUCE`.
 3. Copy `build/FMWavetableStudio_artefacts/Release/VST3/FM Wavetable Studio.vst3` to
    `C:\Program Files\Common Files\VST3`, or configure with `-DFMWS_COPY_AFTER_BUILD=ON` from an admin shell.
 

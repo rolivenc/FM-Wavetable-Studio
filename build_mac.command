@@ -8,7 +8,11 @@ setopt pipefail 2>/dev/null
 {
   echo "=== FM Wavetable Studio build $(date) ==="
   JUCE_LOCAL="$HOME/Documents/VSTS Projects/PARTIKL/build-xcode/_deps/juce-src"
-  if [ -f "$JUCE_LOCAL/CMakeLists.txt" ]; then JUCE_ARG=(-DJUCE_DIR="$JUCE_LOCAL"); echo "Using JUCE from PARTIKL: $JUCE_LOCAL"; else JUCE_ARG=(); echo "Downloading JUCE 8.0.15"; fi
+  # the JUCE version this project needs, read from CMakeLists.txt so it's only set in one place
+  JUCE_WANT=$(sed -n 's/.*GIT_TAG \([0-9.]*\).*/\1/p' CMakeLists.txt)
+  JUCE_HAVE=$(sed -n 's/^project(JUCE VERSION \([0-9.]*\).*/\1/p' "$JUCE_LOCAL/CMakeLists.txt" 2>/dev/null)
+  if [ -n "$JUCE_WANT" ] && [ "$JUCE_HAVE" = "$JUCE_WANT" ]; then JUCE_ARG=(-DJUCE_DIR="$JUCE_LOCAL"); echo "Using JUCE $JUCE_HAVE from PARTIKL: $JUCE_LOCAL"
+  else JUCE_ARG=(-UJUCE_DIR); echo "Using JUCE $JUCE_WANT (downloaded if needed)"; fi # -U: forget a PARTIKL copy remembered from an earlier build
 
   cmake -B build-xcode -G Xcode -DCMAKE_OSX_ARCHITECTURES=arm64 "${JUCE_ARG[@]}" || { echo "BUILD FAILED (configure)"; exit 1; }
   cmake --build build-xcode --config Release --target FMWavetableStudio_VST3 FMWavetableStudio_Standalone FMWSTests -- -quiet || { echo "BUILD FAILED (compile)"; exit 1; }
