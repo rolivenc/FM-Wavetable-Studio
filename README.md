@@ -67,4 +67,13 @@ automatically. To use a local copy (same version), put it in `./JUCE`. To work i
    `C:\Program Files\Common Files\VST3`, or configure with `-DFMWS_COPY_AFTER_BUILD=ON` from an admin shell.
 
 Run the tests with `cmake --build build --config Release --target FMWSTests`, then run `FMWSTests.exe`.
-Pushing to GitHub builds the Windows and macOS VST3 + standalone through `.github/workflows/build.yml`.
+
+## Release
+Pushing to GitHub builds and tests the Windows and macOS VST3 through `.github/workflows/build.yml`. Each run has a
+download per platform; inside it is `FM-Wavetable-Studio-<version>-<platform>.zip`, ready to share, with install steps
+and licenses. `packaging/package.sh` makes the same zip from a local build.
+
+## License
+MIT, see [LICENSE](LICENSE). The FM engine is ported from Jesse Hufstetler's Serum FM Wavetable Studio with permission.
+JUCE, the fonts and other libraries have their own licenses, see [packaging/NOTICES.txt](packaging/NOTICES.txt).
+Not affiliated with Xfer Records.

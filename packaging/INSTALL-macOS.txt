@@ -1,0 +1,30 @@
+FM Wavetable Studio - install on Mac
+====================================
+Needs macOS 12 or later (Apple Silicon or Intel) and a DAW that loads VST3 instruments.
+
+1. Quit your DAW.
+2. In Finder choose Go > Go to Folder..., paste this and press Return:
+      ~/Library/Audio/Plug-Ins
+   Open the VST3 folder there. If there isn't one, create it and name it VST3.
+3. Drag "FM Wavetable Studio.vst3" into that VST3 folder. Replace the old one if asked.
+4. Open your DAW and rescan plug-ins. It appears as an instrument: FM Wavetable Studio (Soundkiller).
+
+IF macOS BLOCKS IT
+This is a free plug-in and isn't registered with Apple, so macOS may say it can't be opened or
+can't be checked for malware. Only continue if you downloaded it from the official Soundkiller page.
+
+  a. In the macOS message, click Done (not Move to Trash).
+  b. Open System Settings > Privacy & Security, scroll down, and click Open Anyway next to
+     FM Wavetable Studio.
+  c. Restart your DAW and rescan plug-ins.
+
+If there is no Open Anyway button, open the Terminal app, paste this line, press Return, then
+rescan. It removes the "downloaded from the internet" mark from this one plug-in only:
+
+  xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/"FM Wavetable Studio.vst3"
+
+FILES
+Your recipes and exported wavetables are in Documents/SoundKiller/FM WT Studio.
+
+UNINSTALL
+Delete "FM Wavetable Studio.vst3" from the VST3 folder above.

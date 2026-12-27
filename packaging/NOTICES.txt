@@ -1,0 +1,19 @@
+FM Wavetable Studio - third-party notices
+=========================================
+
+FM Wavetable Studio's own code is under the MIT License (see LICENSE.txt). It also contains:
+
+Serum FM Wavetable Studio - Copyright (c) 2015-2018 Jesse Hufstetler, Glow Shrimp Software
+  The FM engine and the original waveshapes are ported from this app, under the MIT License
+  with the author's permission.
+  https://gitlab.com/Jesse-Hufstetler/serum-fm-wavetable-studio
+
+JUCE - Copyright (c) Raw Material Software Limited
+  Not covered by the MIT License above. JUCE has its own licence: https://juce.com/legal/juce-9-licence/
+
+Barlow Semi Condensed - Copyright 2017 The Barlow Project Authors (https://github.com/jpt/barlow)
+Nunito - Copyright (c) 2011, Vernon Adams (vern@newtypography.co.uk), with Reserved Font Name Nunito
+  Both under the SIL Open Font License, Version 1.1.
+
+Serum is a trademark of Xfer Records. VST is a trademark of Steinberg Media Technologies GmbH.
+FM Wavetable Studio is not affiliated with or endorsed by either company.

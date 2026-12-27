@@ -25,14 +25,24 @@ jobs:
       - name: Build
         run: cmake --build build --config Release --target FMWavetableStudio_VST3 FMWSTests --parallel
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: FM-Wavetable-Studio-VST3-${{ matrix.name }}
-          path: build/FMWavetableStudio_artefacts/Release/VST3/
-          if-no-files-found: error
-
       - name: Engine tests
         shell: bash
         run: |
           T=$(find build -type f \( -name FMWSTests -o -name FMWSTests.exe \) -not -path "*/CMakeFiles/*" | head -1)
           "$T"
+
+      - name: Package
+        shell: bash
+        run: |
+          if [ "${{ runner.os }}" == "macOS" ]; then
+            lipo "build/FMWavetableStudio_artefacts/Release/VST3/FM Wavetable Studio.vst3/Contents/MacOS/FM Wavetable Studio" -verify_arch arm64 x86_64
+          fi
+          packaging/package.sh build ${{ matrix.name }}
+
+      # The download from GitHub is a zip with the release zip inside. Upload the inner one to Gumroad:
+      # GitHub's own zip drops the Mac plug-in's executable permission.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FM-Wavetable-Studio-${{ matrix.name }}
+          path: dist/*.zip
+          if-no-files-found: error

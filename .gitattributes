@@ -1,0 +1,3 @@
+# shell scripts must keep Unix line endings, or they break on Windows checkouts (GitHub builds)
+*.sh text eol=lf
+*.command text eol=lf

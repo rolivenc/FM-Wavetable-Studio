@@ -1,0 +1,22 @@
+FM Wavetable Studio - install on Windows
+========================================
+Needs 64-bit Windows 10 or later and a 64-bit DAW that loads VST3 instruments.
+
+1. Close your DAW.
+2. Right-click the downloaded zip, choose Extract All..., and open the extracted folder.
+3. Copy the whole "FM Wavetable Studio.vst3" folder into:
+      C:\Program Files\Common Files\VST3
+   Windows asks for administrator permission; click Continue. Replace the old one if asked.
+4. Open your DAW and rescan plug-ins. It appears as an instrument: FM Wavetable Studio (Soundkiller).
+
+IF WINDOWS WARNS YOU
+This is a free plug-in without a paid signing certificate, so Windows may show a warning.
+Only continue if you downloaded it from the official Soundkiller page. If the plug-in doesn't
+load, right-click the downloaded zip, choose Properties, tick Unblock, click OK, then extract
+and copy it again.
+
+FILES
+Your recipes and exported wavetables are in Documents\SoundKiller\FM WT Studio.
+
+UNINSTALL
+Delete the "FM Wavetable Studio.vst3" folder from the VST3 folder above.
